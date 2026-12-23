@@ -1,0 +1,14 @@
+*.iml
+.gradle/
+.idea/
+local.properties
+build/
+app/build/
+captures/
+.DS_Store
+
+# Ignore private/release keystores, but keep the shared non-secret debug keystore
+# so GitHub Actions signs every debug APK with the exact same key.
+*.jks
+*.keystore
+!keystore/debug.keystore
