@@ -471,6 +471,7 @@ private fun IllustratedPenItem(
         PenStyle.MARKER -> "Marker"
         PenStyle.DASHED -> "Dashed"
         PenStyle.PENCIL -> "Pencil"
+        PenStyle.PASTEL -> "Pastel"
         PenStyle.SKETCH_PENCIL -> "2B"
         PenStyle.CRAYON -> "Crayon"
         PenStyle.CHARCOAL -> "Charcoal"

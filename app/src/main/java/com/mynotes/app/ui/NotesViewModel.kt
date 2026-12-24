@@ -66,8 +66,9 @@ enum class PenStyle(
     MARKER("Marker", "Broad felt chisel", PenCategory.PENS, 36, 95, Color(0xFF0EA5E9), StrokeTexture.SOLID),
     DASHED("Dashed", "Diagram dashed line", PenCategory.PENS, 20, 100, Color(0xFF7C3AED), StrokeTexture.SOLID),
 
-    // Pencil & Art section (7 tools)
+    // Pencil & Art section (8 tools)
     PENCIL("Pencil", "Graphite tooth", PenCategory.PENCILS, 30, 76, Color(0xFFEF5350), StrokeTexture.SOFT),
+    PASTEL("Soft Pastel", "Feathered chalk mist", PenCategory.PENCILS, 46, 86, Color(0xFF9333EA), StrokeTexture.SOFT),
     SKETCH_PENCIL("2B Sketch", "Wide shading lead", PenCategory.PENCILS, 38, 70, Color(0xFF475569), StrokeTexture.SOFT),
     CRAYON("Crayon", "Heavy wax grain", PenCategory.PENCILS, 44, 86, Color(0xFFEA580C), StrokeTexture.SOFT),
     CHARCOAL("Charcoal", "Smudged dusty stick", PenCategory.PENCILS, 48, 72, Color(0xFF1F2937), StrokeTexture.SOFT),
