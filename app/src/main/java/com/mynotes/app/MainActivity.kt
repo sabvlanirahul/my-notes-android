@@ -6,6 +6,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,6 +29,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -34,18 +40,19 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -58,19 +65,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mynotes.app.data.ChecklistItem
 import com.mynotes.app.data.EditorMode
 import com.mynotes.app.data.PageColor
 import com.mynotes.app.data.PageTemplate
+import com.mynotes.app.ui.CustomColorPickerDialog
 import com.mynotes.app.ui.DrawingSurface
 import com.mynotes.app.ui.DrawingTool
-import com.mynotes.app.ui.InkColorPalette
+import com.mynotes.app.ui.FloatingPenPopover
 import com.mynotes.app.ui.NotesListScreen
 import com.mynotes.app.ui.NotesUiState
 import com.mynotes.app.ui.NotesViewModel
@@ -99,34 +108,16 @@ fun MyNotesApp(viewModel: NotesViewModel) {
 
     if (uiState.isInEditor) {
         BackHandler {
-            viewModel.closeEditorAndSave()
+            if (uiState.isPenPopoverVisible) {
+                viewModel.setPenPopoverVisible(false)
+            } else {
+                viewModel.closeEditorAndSave()
+            }
         }
         NoteEditorScreen(
             uiState = uiState,
             currentBrush = currentBrush,
-            onBack = { viewModel.closeEditorAndSave() },
-            onTitleChange = { viewModel.updateTitle(it) },
-            onBodyChange = { viewModel.updateBodyText(it) },
-            onModeChange = { viewModel.setEditorMode(it) },
-            onPageTemplateChange = { viewModel.setPageTemplate(it) },
-            onPageColorChange = { viewModel.setPageColor(it) },
-            onAddChecklistItem = { viewModel.addChecklistItem() },
-            onToggleChecklistItem = { viewModel.toggleChecklistItem(it) },
-            onChecklistItemTextChange = { id, text -> viewModel.updateChecklistItemText(id, text) },
-            onRemoveChecklistItem = { viewModel.removeChecklistItem(it) },
-            onTogglePin = { viewModel.toggleActivePin() },
-            onDeleteNote = { viewModel.deleteActiveNote() },
-            onGetNextBrush = { viewModel.getCurrentBrush() },
-            onStrokesFinished = { viewModel.onStrokesFinished(it) },
-            onSelectTool = { viewModel.selectTool(it) },
-            onSelectColor = { viewModel.selectColor(it) },
-            onSizeChange = { viewModel.setToolSize(it) },
-            onUndo = { viewModel.undo() },
-            onRedo = { viewModel.redo() },
-            onClearStrokes = { viewModel.clearAllStrokes() },
-            onEraseStart = { viewModel.startErase() },
-            onErase = { x, y -> viewModel.eraseAt(x, y) },
-            onEraseEnd = { viewModel.endErase() }
+            viewModel = viewModel
         )
     } else {
         NotesListScreen(
@@ -145,239 +136,432 @@ fun MyNotesApp(viewModel: NotesViewModel) {
 private fun NoteEditorScreen(
     uiState: NotesUiState,
     currentBrush: androidx.ink.brush.Brush,
-    onBack: () -> Unit,
-    onTitleChange: (String) -> Unit,
-    onBodyChange: (String) -> Unit,
-    onModeChange: (EditorMode) -> Unit,
-    onPageTemplateChange: (PageTemplate) -> Unit,
-    onPageColorChange: (PageColor) -> Unit,
-    onAddChecklistItem: () -> Unit,
-    onToggleChecklistItem: (String) -> Unit,
-    onChecklistItemTextChange: (String, String) -> Unit,
-    onRemoveChecklistItem: (String) -> Unit,
-    onTogglePin: () -> Unit,
-    onDeleteNote: () -> Unit,
-    onGetNextBrush: () -> androidx.ink.brush.Brush,
-    onStrokesFinished: (List<androidx.ink.strokes.Stroke>) -> Unit,
-    onSelectTool: (DrawingTool) -> Unit,
-    onSelectColor: (Color) -> Unit,
-    onSizeChange: (Float) -> Unit,
-    onUndo: () -> Unit,
-    onRedo: () -> Unit,
-    onClearStrokes: () -> Unit,
-    onEraseStart: () -> Unit,
-    onErase: (Float, Float) -> Unit,
-    onEraseEnd: () -> Unit
+    viewModel: NotesViewModel
 ) {
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showStyleSheet by remember { mutableStateOf(false) }
+    var showAddMenu by remember { mutableStateOf(false) }
+    var showMoreMenu by remember { mutableStateOf(false) }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
-        topBar = {
-            Column(modifier = Modifier.background(MaterialTheme.colorScheme.surface)) {
-                TopAppBar(
-                    navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(imageVector = NoteIcons.Back, contentDescription = "Back to notes")
-                        }
-                    },
-                    title = {
-                        BasicTextField(
-                            value = uiState.activeTitle,
-                            onValueChange = onTitleChange,
-                            singleLine = true,
-                            textStyle = TextStyle(
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.SemiBold
-                            ),
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            decorationBox = { innerTextField ->
-                                if (uiState.activeTitle.isEmpty()) {
-                                    Text(
-                                        text = "Note title",
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                                        fontSize = 18.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                }
-                                innerTextField()
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        titleContentColor = MaterialTheme.colorScheme.onSurface
-                    ),
-                    actions = {
-                        IconButton(onClick = { showStyleSheet = true }) {
-                            Icon(
-                                imageVector = NoteIcons.Palette,
-                                contentDescription = "Page style",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        IconButton(onClick = onTogglePin) {
-                            Icon(
-                                imageVector = NoteIcons.Pin,
-                                contentDescription = if (uiState.activeIsPinned) "Unpin" else "Pin",
-                                tint = if (uiState.activeIsPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        IconButton(onClick = { showDeleteDialog = true }) {
-                            Icon(
-                                imageVector = NoteIcons.Trash,
-                                contentDescription = "Delete note",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                )
-
-                // Draw / Text / List mode toggle + Undo/Redo / Save status strip
+        containerColor = uiState.activePageColor.color
+    ) { _ ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+        ) {
+            // 1. Top Title Header (Samsung Notes layout: <  Title   [ ]  Book  Page  +  ⋮)
+            if (!uiState.isFullscreen) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 14.dp, end = 10.dp, bottom = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                        .background(Color.White)
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    ModeSegmentedPill(
-                        activeMode = uiState.editorMode,
-                        onSelectMode = onModeChange
-                    )
-                    if (uiState.editorMode == EditorMode.DRAW) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(
-                                onClick = onUndo,
-                                enabled = uiState.canUndo,
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Icon(
-                                    imageVector = NoteIcons.Undo,
-                                    contentDescription = "Undo",
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-                            IconButton(
-                                onClick = onRedo,
-                                enabled = uiState.canRedo,
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Icon(
-                                    imageVector = NoteIcons.Redo,
-                                    contentDescription = "Redo",
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-                        }
-                    } else {
-                        Text(
-                            text = if (uiState.isSaving) "Saving…" else "Saved",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(end = 6.dp)
+                    IconButton(onClick = { viewModel.closeEditorAndSave() }) {
+                        Icon(
+                            imageVector = NoteIcons.Back,
+                            contentDescription = "Back",
+                            tint = Color(0xFF1F2937)
                         )
                     }
-                }
-            }
-        }
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
-            when (uiState.editorMode) {
-                EditorMode.DRAW -> {
-                    DrawingSurface(
-                        strokes = uiState.strokes,
-                        currentBrush = currentBrush,
-                        onGetNextBrush = onGetNextBrush,
-                        onStrokesFinished = onStrokesFinished,
-                        isEraserMode = uiState.isEraserMode,
-                        onEraseStart = onEraseStart,
-                        onErase = onErase,
-                        onEraseEnd = onEraseEnd,
-                        pageTemplate = uiState.activePageTemplate,
-                        pageColor = uiState.activePageColor,
-                        modifier = Modifier.fillMaxSize()
-                    )
 
-                    FloatingInkToolbar(
-                        uiState = uiState,
-                        onSelectTool = onSelectTool,
-                        onSelectColor = onSelectColor,
-                        onSizeChange = onSizeChange,
-                        onClearStrokes = onClearStrokes,
+                    BasicTextField(
+                        value = uiState.activeTitle,
+                        onValueChange = { viewModel.updateTitle(it) },
+                        singleLine = true,
+                        textStyle = TextStyle(
+                            color = Color(0xFF111827),
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Medium
+                        ),
+                        cursorBrush = SolidColor(Color(0xFF2563EB)),
+                        decorationBox = { innerTextField ->
+                            if (uiState.activeTitle.isEmpty()) {
+                                Text(
+                                    text = "Untitled note",
+                                    color = Color(0xFF9CA3AF),
+                                    fontSize = 19.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            innerTextField()
+                        },
                         modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .navigationBarsPadding()
-                            .padding(horizontal = 14.dp, vertical = 14.dp)
+                            .weight(1f)
+                            .padding(horizontal = 4.dp)
                     )
-                }
 
-                EditorMode.TEXT -> {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        PaperBackground(
-                            template = uiState.activePageTemplate,
-                            pageColor = uiState.activePageColor,
-                            modifier = Modifier.fillMaxSize()
+                    IconButton(
+                        onClick = { viewModel.toggleFullscreen() },
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Icon(
+                            imageVector = NoteIcons.Fullscreen,
+                            contentDescription = "Fullscreen",
+                            tint = Color(0xFF374151),
+                            modifier = Modifier.size(20.dp)
                         )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .imePadding()
-                                .padding(horizontal = 20.dp, vertical = 18.dp)
+                    }
+
+                    IconButton(
+                        onClick = { viewModel.toggleReadOnly() },
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Icon(
+                            imageVector = NoteIcons.BookRead,
+                            contentDescription = "Read-only mode",
+                            tint = if (uiState.isReadOnly) Color(0xFF2563EB) else Color(0xFF374151),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
+                    IconButton(
+                        onClick = { showStyleSheet = true },
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Icon(
+                            imageVector = NoteIcons.Palette,
+                            contentDescription = "Page style",
+                            tint = Color(0xFF374151),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
+                    Box {
+                        IconButton(
+                            onClick = { showAddMenu = true },
+                            modifier = Modifier.size(38.dp)
                         ) {
-                            BasicTextField(
-                                value = uiState.activeBodyText,
-                                onValueChange = onBodyChange,
-                                textStyle = TextStyle(
-                                    color = uiState.activePageColor.contentColor,
-                                    fontSize = 16.sp,
-                                    lineHeight = 28.sp
-                                ),
-                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                decorationBox = { innerTextField ->
-                                    if (uiState.activeBodyText.isEmpty()) {
-                                        Text(
-                                            text = "Start typing your note…",
-                                            color = uiState.activePageColor.mutedContentColor.copy(alpha = 0.7f),
-                                            fontSize = 16.sp
-                                        )
-                                    }
-                                    innerTextField()
+                            Icon(
+                                imageVector = NoteIcons.Plus,
+                                contentDescription = "Insert",
+                                tint = Color(0xFF374151),
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showAddMenu,
+                            onDismissRequest = { showAddMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Typed text") },
+                                leadingIcon = { Icon(NoteIcons.TextTool, null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showAddMenu = false
+                                    viewModel.setEditorMode(EditorMode.TEXT)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Checklist") },
+                                leadingIcon = { Icon(NoteIcons.Checklist, null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showAddMenu = false
+                                    viewModel.setEditorMode(EditorMode.CHECKLIST)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Drawing canvas") },
+                                leadingIcon = { Icon(NoteIcons.Pen, null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showAddMenu = false
+                                    viewModel.setEditorMode(EditorMode.DRAW)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Page style & color") },
+                                leadingIcon = { Icon(NoteIcons.Palette, null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showAddMenu = false
+                                    showStyleSheet = true
+                                }
+                            )
+                        }
+                    }
+
+                    Box {
+                        IconButton(
+                            onClick = { showMoreMenu = true },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = NoteIcons.MoreVert,
+                                contentDescription = "More options",
+                                tint = Color(0xFF374151),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showMoreMenu,
+                            onDismissRequest = { showMoreMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(if (uiState.activeIsPinned) "Unpin note" else "Pin note") },
+                                leadingIcon = { Icon(NoteIcons.Pin, null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    viewModel.toggleActivePin()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Clear all strokes") },
+                                leadingIcon = { Icon(NoteIcons.Eraser, null, modifier = Modifier.size(18.dp)) },
+                                enabled = uiState.strokes.isNotEmpty(),
+                                onClick = {
+                                    showMoreMenu = false
+                                    viewModel.clearAllStrokes()
+                                }
+                            )
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text("Delete note", color = MaterialTheme.colorScheme.error) },
+                                leadingIcon = {
+                                    Icon(
+                                        NoteIcons.Trash,
+                                        null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 },
-                                modifier = Modifier.fillMaxSize()
+                                onClick = {
+                                    showMoreMenu = false
+                                    showDeleteDialog = true
+                                }
                             )
                         }
                     }
                 }
+            }
 
-                EditorMode.CHECKLIST -> {
-                    ChecklistEditor(
-                        items = uiState.activeChecklist,
-                        pageTemplate = uiState.activePageTemplate,
-                        pageColor = uiState.activePageColor,
-                        onAddItem = onAddChecklistItem,
-                        onToggleItem = onToggleChecklistItem,
-                        onTextChange = onChecklistItemTextChange,
-                        onRemoveItem = onRemoveChecklistItem
+            // 2. Samsung Notes Horizontal Top Pen & Tool Strip (right underneath title bar!)
+            if (!uiState.isReadOnly) {
+                TopPenToolbarStrip(
+                    uiState = uiState,
+                    onKeyboardClick = {
+                        viewModel.setEditorMode(
+                            if (uiState.editorMode == EditorMode.TEXT) EditorMode.DRAW else EditorMode.TEXT
+                        )
+                    },
+                    onToolTap = { viewModel.onToolTapped(it) },
+                    onQuickColorClick = { viewModel.selectQuickColor(it) },
+                    onThicknessClick = { viewModel.setPenPopoverVisible(!uiState.isPenPopoverVisible) },
+                    onUndo = { viewModel.undo() },
+                    onRedo = { viewModel.redo() },
+                    onColorWheelClick = { viewModel.setShowCustomColorPicker(true) },
+                    onChecklistClick = {
+                        viewModel.setEditorMode(
+                            if (uiState.editorMode == EditorMode.CHECKLIST) EditorMode.DRAW else EditorMode.CHECKLIST
+                        )
+                    },
+                    onLockClick = { viewModel.toggleCanvasLocked() },
+                    onToolsGridClick = { showStyleSheet = true }
+                )
+            } else {
+                // Minimal exit bar in Read-only mode
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFFF3F4F6))
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Read-only mode",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color(0xFF4B5563)
                     )
+                    TextButton(onClick = { viewModel.toggleReadOnly() }) {
+                        Text("Edit")
+                    }
+                }
+            }
+
+            // 3. Main Content Canvas + Floating Pen Settings Popover anchored top-left!
+            Box(modifier = Modifier.fillMaxSize()) {
+                when (uiState.editorMode) {
+                    EditorMode.DRAW -> {
+                        DrawingSurface(
+                            strokes = uiState.strokes,
+                            currentBrush = currentBrush,
+                            onGetNextBrush = { viewModel.getCurrentBrush() },
+                            onStrokesFinished = { viewModel.onStrokesFinished(it) },
+                            isEraserMode = uiState.isEraserMode,
+                            isLassoMode = uiState.isLassoMode,
+                            isReadOnly = uiState.isReadOnly || uiState.isCanvasLocked,
+                            lassoPath = uiState.lassoPath,
+                            selectedStrokeIndices = uiState.selectedStrokeIndices,
+                            onEraseStart = { viewModel.startErase() },
+                            onErase = { x, y -> viewModel.eraseAt(x, y) },
+                            onEraseEnd = { viewModel.endErase() },
+                            onLassoStart = { viewModel.startLasso(it) },
+                            onLassoExtend = { viewModel.extendLasso(it) },
+                            onLassoFinish = { viewModel.finishLasso() },
+                            onCanvasTapWhenPopoverOpen = if (uiState.isPenPopoverVisible) {
+                                { viewModel.setPenPopoverVisible(false) }
+                            } else null,
+                            pageTemplate = uiState.activePageTemplate,
+                            pageColor = uiState.activePageColor,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    EditorMode.TEXT -> {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            PaperBackground(
+                                template = uiState.activePageTemplate,
+                                pageColor = uiState.activePageColor,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .imePadding()
+                                    .navigationBarsPadding()
+                                    .padding(horizontal = 20.dp, vertical = 18.dp)
+                            ) {
+                                BasicTextField(
+                                    value = uiState.activeBodyText,
+                                    onValueChange = { viewModel.updateBodyText(it) },
+                                    readOnly = uiState.isReadOnly || uiState.isCanvasLocked,
+                                    textStyle = TextStyle(
+                                        color = uiState.activePageColor.contentColor,
+                                        fontSize = 16.sp,
+                                        lineHeight = 28.sp
+                                    ),
+                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                    decorationBox = { innerTextField ->
+                                        if (uiState.activeBodyText.isEmpty()) {
+                                            Text(
+                                                text = "Start typing your note…",
+                                                color = uiState.activePageColor.mutedContentColor.copy(alpha = 0.7f),
+                                                fontSize = 16.sp
+                                            )
+                                        }
+                                        innerTextField()
+                                    },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
+                    }
+
+                    EditorMode.CHECKLIST -> {
+                        ChecklistEditor(
+                            items = uiState.activeChecklist,
+                            pageTemplate = uiState.activePageTemplate,
+                            pageColor = uiState.activePageColor,
+                            readOnly = uiState.isReadOnly || uiState.isCanvasLocked,
+                            onAddItem = { viewModel.addChecklistItem() },
+                            onToggleItem = { viewModel.toggleChecklistItem(it) },
+                            onTextChange = { id, text -> viewModel.updateChecklistItemText(id, text) },
+                            onRemoveItem = { viewModel.removeChecklistItem(it) }
+                        )
+                    }
+                }
+
+                // Exit Fullscreen pill floating gently top-right when fullscreen is active
+                if (uiState.isFullscreen) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0xCCFFFFFF),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(12.dp)
+                            .clickable { viewModel.toggleFullscreen() }
+                    ) {
+                        Icon(
+                            imageVector = NoteIcons.Collapse,
+                            contentDescription = "Exit fullscreen",
+                            tint = Color(0xFF1F2937),
+                            modifier = Modifier
+                                .padding(8.dp)
+                                .size(18.dp)
+                        )
+                    }
+                }
+
+                // Floating Pen Settings Popover — exact top-left position under the Pen icon!
+                AnimatedVisibility(
+                    visible = uiState.isPenPopoverVisible,
+                    enter = fadeIn() + scaleIn(transformOrigin = TransformOrigin(0.18f, 0f)),
+                    exit = fadeOut() + scaleOut(transformOrigin = TransformOrigin(0.18f, 0f)),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = 10.dp, top = 8.dp)
+                ) {
+                    FloatingPenPopover(
+                        uiState = uiState,
+                        onSelectPenStyle = { viewModel.selectPenStyle(it) },
+                        onThicknessChange = { viewModel.setCurrentThickness(it) },
+                        onOpacityChange = { viewModel.setCurrentOpacity(it) },
+                        onSelectTexture = { viewModel.setStrokeTexture(it) },
+                        onSelectColor = { viewModel.selectColor(it) },
+                        onOpenColorPicker = { viewModel.setShowCustomColorPicker(true) },
+                        onToggleFavorite = { viewModel.toggleFavoriteCurrentPen() },
+                        onApplyFavorite = { viewModel.applyFavoritePen(it) },
+                        onSelectPalettePage = { viewModel.setPalettePage(it) },
+                        onClearStrokes = { viewModel.clearAllStrokes() },
+                        onClose = { viewModel.setPenPopoverVisible(false) }
+                    )
+                }
+
+                // Floating Lasso Selection Action Pill
+                if (uiState.hasSelection) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color(0xFF111827),
+                        shadowElevation = 8.dp,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(bottom = 18.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "${uiState.selectedStrokeIndices.size} selected",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                            TextButton(onClick = { viewModel.setShowCustomColorPicker(true) }) {
+                                Text("Color", color = Color(0xFF93C5FD))
+                            }
+                            TextButton(onClick = { viewModel.deleteSelectedStrokes() }) {
+                                Text("Delete", color = Color(0xFFFCA5A5))
+                            }
+                            TextButton(onClick = { viewModel.clearSelection() }) {
+                                Text("Done", color = Color.White)
+                            }
+                        }
+                    }
                 }
             }
         }
+    }
+
+    if (uiState.showCustomColorPicker) {
+        CustomColorPickerDialog(
+            initialColor = uiState.currentColor,
+            onPick = { viewModel.selectColor(it) },
+            onDismiss = { viewModel.setShowCustomColorPicker(false) }
+        )
     }
 
     if (showStyleSheet) {
         PageStyleBottomSheet(
             selectedTemplate = uiState.activePageTemplate,
             selectedColor = uiState.activePageColor,
-            onSelectTemplate = onPageTemplateChange,
-            onSelectColor = onPageColorChange,
+            onSelectTemplate = { viewModel.setPageTemplate(it) },
+            onSelectColor = { viewModel.setPageColor(it) },
             onDismiss = { showStyleSheet = false }
         )
     }
@@ -391,7 +575,7 @@ private fun NoteEditorScreen(
                 TextButton(
                     onClick = {
                         showDeleteDialog = false
-                        onDeleteNote()
+                        viewModel.deleteActiveNote()
                     }
                 ) {
                     Text("Delete", color = MaterialTheme.colorScheme.error)
@@ -406,11 +590,224 @@ private fun NoteEditorScreen(
     }
 }
 
+/**
+ * Exact Samsung Notes top horizontal tool strip order:
+ * Keyboard | Pen | Highlighter | Eraser | Lasso |  | 3 Quick Color Dots | Line Thickness | Undo | Redo | Color Wheel | A | Checklist | Lock | Grid Tools
+ */
+@Composable
+private fun TopPenToolbarStrip(
+    uiState: NotesUiState,
+    onKeyboardClick: () -> Unit,
+    onToolTap: (DrawingTool) -> Unit,
+    onQuickColorClick: (Color) -> Unit,
+    onThicknessClick: () -> Unit,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    onColorWheelClick: () -> Unit,
+    onChecklistClick: () -> Unit,
+    onLockClick: () -> Unit,
+    onToolsGridClick: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = Color.White,
+        shadowElevation = 1.dp
+    ) {
+        Column {
+            HorizontalDivider(color = Color(0xFFECEEF2), thickness = 1.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                // 1. Keyboard / Text mode
+                StripIconButton(
+                    selected = uiState.editorMode == EditorMode.TEXT,
+                    onClick = onKeyboardClick
+                ) {
+                    Icon(NoteIcons.Keyboard, "Type text", tint = Color(0xFF374151), modifier = Modifier.size(21.dp))
+                }
+
+                // 2. Pen (colored tip matches active selectedColor)
+                StripIconButton(
+                    selected = uiState.editorMode == EditorMode.DRAW && uiState.activeTool == DrawingTool.PEN,
+                    onClick = { onToolTap(DrawingTool.PEN) }
+                ) {
+                    Icon(
+                        imageVector = NoteIcons.Pen,
+                        contentDescription = "Pen",
+                        tint = if (uiState.activeTool == DrawingTool.PEN) uiState.selectedColor else Color(0xFF374151),
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+
+                // 3. Highlighter
+                StripIconButton(
+                    selected = uiState.editorMode == EditorMode.DRAW && uiState.activeTool == DrawingTool.HIGHLIGHTER,
+                    onClick = { onToolTap(DrawingTool.HIGHLIGHTER) }
+                ) {
+                    Icon(
+                        imageVector = NoteIcons.Highlighter,
+                        contentDescription = "Highlighter",
+                        tint = if (uiState.activeTool == DrawingTool.HIGHLIGHTER) uiState.highlighterColor else Color(0xFF374151),
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+
+                // 4. Eraser
+                StripIconButton(
+                    selected = uiState.editorMode == EditorMode.DRAW && uiState.activeTool == DrawingTool.ERASER,
+                    onClick = { onToolTap(DrawingTool.ERASER) }
+                ) {
+                    Icon(NoteIcons.Eraser, "Eraser", tint = Color(0xFF374151), modifier = Modifier.size(21.dp))
+                }
+
+                // 5. Lasso Selection
+                StripIconButton(
+                    selected = uiState.editorMode == EditorMode.DRAW && uiState.activeTool == DrawingTool.LASSO,
+                    onClick = { onToolTap(DrawingTool.LASSO) }
+                ) {
+                    Icon(NoteIcons.Lasso, "Lasso selection", tint = Color(0xFF374151), modifier = Modifier.size(21.dp))
+                }
+
+                VerticalDivider(
+                    modifier = Modifier
+                        .height(22.dp)
+                        .padding(horizontal = 4.dp),
+                    color = Color(0xFFE5E7EB)
+                )
+
+                // 6. Three Quick Color Dots
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                ) {
+                    uiState.quickColors.forEach { dotColor ->
+                        val isActive = dotColor == uiState.currentColor && uiState.editorMode == EditorMode.DRAW
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(dotColor)
+                                .border(
+                                    width = if (isActive) 2.2.dp else 0.5.dp,
+                                    color = if (isActive) Color(0xFF2563EB) else Color(0x28000000),
+                                    shape = CircleShape
+                                )
+                                .clickable { onQuickColorClick(dotColor) }
+                        )
+                    }
+                }
+
+                // 7. Quick Thickness Bar Indicator (opens Pen popover)
+                Box(
+                    modifier = Modifier
+                        .width(34.dp)
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onThicknessClick),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val barHeight = (2f + (uiState.currentThickness / 100f) * 5f).dp
+                    Box(
+                        modifier = Modifier
+                            .width(22.dp)
+                            .height(barHeight)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color(0xFF1F2937))
+                    )
+                }
+
+                // 8. Undo & Redo
+                IconButton(
+                    onClick = onUndo,
+                    enabled = uiState.canUndo,
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        imageVector = NoteIcons.Undo,
+                        contentDescription = "Undo",
+                        tint = if (uiState.canUndo) Color(0xFF374151) else Color(0xFFD1D5DB),
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onRedo,
+                    enabled = uiState.canRedo,
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        imageVector = NoteIcons.Redo,
+                        contentDescription = "Redo",
+                        tint = if (uiState.canRedo) Color(0xFF374151) else Color(0xFFD1D5DB),
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+
+                // 9. Change Color Picker button
+                StripIconButton(selected = false, onClick = onColorWheelClick) {
+                    Icon(NoteIcons.ColorPen, "Color picker", tint = Color(0xFF16A34A), modifier = Modifier.size(20.dp))
+                }
+
+                // 10. Checklist shortcut
+                StripIconButton(
+                    selected = uiState.editorMode == EditorMode.CHECKLIST,
+                    onClick = onChecklistClick
+                ) {
+                    Icon(NoteIcons.Checklist, "Checklist", tint = Color(0xFF374151), modifier = Modifier.size(20.dp))
+                }
+
+                // 11. Lock canvas / toolbar padlock
+                StripIconButton(
+                    selected = uiState.isCanvasLocked,
+                    onClick = onLockClick
+                ) {
+                    Icon(
+                        NoteIcons.Lock,
+                        "Lock canvas",
+                        tint = if (uiState.isCanvasLocked) Color(0xFF2563EB) else Color(0xFF374151),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                // 12. Tools / Page Style grid button
+                StripIconButton(selected = false, onClick = onToolsGridClick) {
+                    Icon(NoteIcons.ToolGrid, "Page templates", tint = Color(0xFF374151), modifier = Modifier.size(20.dp))
+                }
+            }
+            HorizontalDivider(color = Color(0xFFE5E7EB), thickness = 1.dp)
+        }
+    }
+}
+
+@Composable
+private fun StripIconButton(
+    selected: Boolean,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .clip(CircleShape)
+            .background(if (selected) Color(0xFFE8EAEE) else Color.Transparent)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        content()
+    }
+}
+
 @Composable
 private fun ChecklistEditor(
     items: List<ChecklistItem>,
     pageTemplate: PageTemplate,
     pageColor: PageColor,
+    readOnly: Boolean,
     onAddItem: () -> Unit,
     onToggleItem: (String) -> Unit,
     onTextChange: (String, String) -> Unit,
@@ -464,14 +861,13 @@ private fun ChecklistEditor(
                 ) {
                     Checkbox(
                         checked = item.isDone,
-                        onCheckedChange = { onToggleItem(item.id) },
-                        colors = CheckboxDefaults.colors(
-                            uncheckedColor = pageColor.mutedContentColor
-                        )
+                        onCheckedChange = if (readOnly) null else ({ onToggleItem(item.id) }),
+                        colors = CheckboxDefaults.colors(uncheckedColor = pageColor.mutedContentColor)
                     )
                     BasicTextField(
                         value = item.text,
                         onValueChange = { onTextChange(item.id, it) },
+                        readOnly = readOnly,
                         textStyle = TextStyle(
                             color = if (item.isDone) pageColor.mutedContentColor else pageColor.contentColor,
                             fontSize = 16.sp,
@@ -492,25 +888,29 @@ private fun ChecklistEditor(
                             .weight(1f)
                             .padding(vertical = 8.dp)
                     )
-                    IconButton(onClick = { onRemoveItem(item.id) }) {
-                        Icon(
-                            imageVector = NoteIcons.Close,
-                            contentDescription = "Remove item",
-                            tint = pageColor.mutedContentColor.copy(alpha = 0.7f),
-                            modifier = Modifier.size(18.dp)
-                        )
+                    if (!readOnly) {
+                        IconButton(onClick = { onRemoveItem(item.id) }) {
+                            Icon(
+                                imageVector = NoteIcons.Close,
+                                contentDescription = "Remove item",
+                                tint = pageColor.mutedContentColor.copy(alpha = 0.7f),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }
 
-            item {
-                TextButton(
-                    onClick = onAddItem,
-                    modifier = Modifier.padding(top = 4.dp)
-                ) {
-                    Icon(NoteIcons.Plus, null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Add item", fontWeight = FontWeight.SemiBold)
+            if (!readOnly) {
+                item {
+                    TextButton(
+                        onClick = onAddItem,
+                        modifier = Modifier.padding(top = 4.dp)
+                    ) {
+                        Icon(NoteIcons.Plus, null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Add item", fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }
@@ -640,162 +1040,5 @@ private fun PageStyleBottomSheet(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun ModeSegmentedPill(
-    activeMode: EditorMode,
-    onSelectMode: (EditorMode) -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(50),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
-    ) {
-        Row(modifier = Modifier.padding(3.dp)) {
-            ModePillItem(NoteIcons.Pen, "Draw", activeMode == EditorMode.DRAW) { onSelectMode(EditorMode.DRAW) }
-            ModePillItem(NoteIcons.TextTool, "Text", activeMode == EditorMode.TEXT) { onSelectMode(EditorMode.TEXT) }
-            ModePillItem(NoteIcons.Checklist, "List", activeMode == EditorMode.CHECKLIST) { onSelectMode(EditorMode.CHECKLIST) }
-        }
-    }
-}
-
-@Composable
-private fun ModePillItem(
-    icon: ImageVector,
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    val bg = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent
-    val fg = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(bg)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 5.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(imageVector = icon, contentDescription = null, tint = fg, modifier = Modifier.size(14.dp))
-        Text(text = label, color = fg, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-    }
-}
-
-@Composable
-private fun FloatingInkToolbar(
-    uiState: NotesUiState,
-    onSelectTool: (DrawingTool) -> Unit,
-    onSelectColor: (Color) -> Unit,
-    onSizeChange: (Float) -> Unit,
-    onClearStrokes: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-        tonalElevation = 6.dp,
-        shadowElevation = 8.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ToolButton(NoteIcons.Pen, "Pen", uiState.activeTool == DrawingTool.PEN) { onSelectTool(DrawingTool.PEN) }
-                ToolButton(NoteIcons.Marker, "Marker", uiState.activeTool == DrawingTool.MARKER) { onSelectTool(DrawingTool.MARKER) }
-                ToolButton(NoteIcons.Highlighter, "Highlight", uiState.activeTool == DrawingTool.HIGHLIGHTER) { onSelectTool(DrawingTool.HIGHLIGHTER) }
-                ToolButton(NoteIcons.Eraser, "Eraser", uiState.activeTool == DrawingTool.ERASER) { onSelectTool(DrawingTool.ERASER) }
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (!uiState.isEraserMode) {
-                    Row(
-                        modifier = Modifier
-                            .weight(1.3f)
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        InkColorPalette.forEach { color ->
-                            val isSelected = color == uiState.selectedColor
-                            Box(
-                                modifier = Modifier
-                                    .size(if (isSelected) 27.dp else 23.dp)
-                                    .clip(CircleShape)
-                                    .background(color)
-                                    .border(
-                                        width = if (isSelected) 2.5.dp else 1.dp,
-                                        color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.25f),
-                                        shape = CircleShape
-                                    )
-                                    .clickable { onSelectColor(color) }
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                } else {
-                    TextButton(
-                        onClick = onClearStrokes,
-                        enabled = uiState.strokes.isNotEmpty()
-                    ) {
-                        Text("Clear all")
-                    }
-                    Spacer(modifier = Modifier.width(6.dp))
-                }
-
-                Slider(
-                    value = uiState.activeSize,
-                    onValueChange = onSizeChange,
-                    valueRange = uiState.activeTool.minSize..uiState.activeTool.maxSize,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ToolButton(
-    icon: ImageVector,
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    val bgColor = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
-    val contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
-
-    Column(
-        modifier = Modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(bgColor)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = contentColor,
-            modifier = Modifier.size(20.dp)
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = contentColor
-        )
     }
 }

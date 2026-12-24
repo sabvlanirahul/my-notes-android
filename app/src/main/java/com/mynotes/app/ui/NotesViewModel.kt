@@ -1,10 +1,12 @@
 package com.mynotes.app.ui
 
 import android.app.Application
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.ink.brush.Brush
 import androidx.ink.brush.BrushFamily
 import androidx.ink.brush.StockBrushes
+import androidx.ink.brush.compose.copyWithComposeColor
 import androidx.ink.brush.compose.createWithComposeColor
 import androidx.ink.geometry.AffineTransform
 import androidx.ink.geometry.Intersection.intersects
@@ -28,22 +30,82 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.UUID
 
-enum class DrawingTool(val label: String, val defaultSize: Float, val minSize: Float, val maxSize: Float) {
-    PEN("Pen", defaultSize = 6f, minSize = 2f, maxSize = 24f),
-    MARKER("Marker", defaultSize = 12f, minSize = 4f, maxSize = 36f),
-    HIGHLIGHTER("Highlighter", defaultSize = 26f, minSize = 12f, maxSize = 52f),
-    ERASER("Eraser", defaultSize = 44f, minSize = 18f, maxSize = 84f)
+enum class DrawingTool(val label: String) {
+    PEN("Pen"),
+    HIGHLIGHTER("Highlighter"),
+    ERASER("Eraser"),
+    LASSO("Lasso")
 }
 
-val InkColorPalette = listOf(
-    Color(0xFF111827), // Obsidian Black
-    Color(0xFFFFFFFF), // Chalk White (for dark paper)
-    Color(0xFF2563EB), // Royal Blue
-    Color(0xFFDC2626), // Crimson
-    Color(0xFF059669), // Forest Green
-    Color(0xFFD97706), // Amber
-    Color(0xFFFACC15)  // Yellow (highlighter)
+enum class PenStyle(
+    val label: String,
+    val defaultThickness: Int,
+    val defaultOpacity: Int,
+    val defaultColor: Color,
+    val defaultTexture: StrokeTexture
+) {
+    FOUNTAIN("Fountain", defaultThickness = 18, defaultOpacity = 100, defaultColor = Color(0xFF1D4ED8), defaultTexture = StrokeTexture.SOLID),
+    CALLIGRAPHY("Calligraphy", defaultThickness = 26, defaultOpacity = 100, defaultColor = Color(0xFF132B3A), defaultTexture = StrokeTexture.SOLID),
+    BALLPOINT("Ballpoint", defaultThickness = 16, defaultOpacity = 100, defaultColor = Color(0xFFF59E0B), defaultTexture = StrokeTexture.SOLID),
+    PENCIL("Pencil", defaultThickness = 30, defaultOpacity = 74, defaultColor = Color(0xFFEF5350), defaultTexture = StrokeTexture.SOFT),
+    BRUSH("Brush", defaultThickness = 42, defaultOpacity = 82, defaultColor = Color(0xFF34C77B), defaultTexture = StrokeTexture.SOFT)
+}
+
+enum class StrokeTexture(val label: String) {
+    SOLID("Solid"),
+    SOFT("Textured")
+}
+
+data class FavoritePenPreset(
+    val id: String = UUID.randomUUID().toString(),
+    val penStyle: PenStyle,
+    val color: Color,
+    val thickness: Int,
+    val opacity: Int,
+    val texture: StrokeTexture
+)
+
+// Default 3 quick-access color dots shown in the top toolbar (matches reference screenshot)
+val DefaultQuickColors = listOf(
+    Color(0xFFEF6C57), // Coral
+    Color(0xFF7CCBB9), // Mint
+    Color(0xFF132B3A)  // Deep Slate
+)
+
+// Multi-page swatch palettes shown at the bottom of the floating pen popover
+val PenPalettePages: List<List<Color>> = listOf(
+    listOf(
+        Color(0xFFEF4444), // Red
+        Color(0xFFFBBF24), // Amber
+        Color(0xFFFEEF24), // Yellow
+        Color(0xFF2DD4BF), // Teal
+        Color(0xFF38BDF8), // Sky Blue
+        Color(0xFF2563EB), // Royal Blue
+        Color(0xFF9333EA), // Violet
+        Color(0xFF1E1E1E)  // Charcoal Black
+    ),
+    listOf(
+        Color(0xFFFDA4AF), // Soft Rose
+        Color(0xFFFDBA74), // Peach
+        Color(0xFFFDE68A), // Butter
+        Color(0xFF99F6E4), // Seafoam
+        Color(0xFFBAE6FD), // Baby Blue
+        Color(0xFFC7D2FE), // Periwinkle
+        Color(0xFFE9D5FF), // Lavender
+        Color(0xFF94A3B8)  // Cool Gray
+    ),
+    listOf(
+        Color(0xFF991B1B), // Maroon
+        Color(0xFF9A3412), // Rust
+        Color(0xFF854D0E), // Ochre
+        Color(0xFF115E59), // Pine
+        Color(0xFF1E3A8A), // Navy
+        Color(0xFF3730A3), // Indigo
+        Color(0xFF581C87), // Plum
+        Color(0xFFFFFFFF)  // Chalk White (dark paper)
+    )
 )
 
 data class NotesUiState(
@@ -62,15 +124,59 @@ data class NotesUiState(
     val editorMode: EditorMode = EditorMode.DRAW,
     val isSaving: Boolean = false,
     val strokes: List<Stroke> = emptyList(),
+
+    // Samsung Notes–style top toolbar & floating pen popover state
     val activeTool: DrawingTool = DrawingTool.PEN,
-    val selectedColor: Color = InkColorPalette.first(),
-    val toolSizes: Map<DrawingTool, Float> = DrawingTool.entries.associateWith { it.defaultSize },
+    val activePenStyle: PenStyle = PenStyle.PENCIL,
+    val selectedColor: Color = Color(0xFFEF4444),
+    val highlighterColor: Color = Color(0xFFFACC15),
+    val penThickness: Int = PenStyle.PENCIL.defaultThickness,       // 1..100
+    val penOpacity: Int = PenStyle.PENCIL.defaultOpacity,           // 10..100
+    val highlighterThickness: Int = 55,                             // 1..100
+    val highlighterOpacity: Int = 35,                               // 10..100
+    val eraserThickness: Int = 44,                                  // 10..100
+    val strokeTexture: StrokeTexture = StrokeTexture.SOFT,
+    val quickColors: List<Color> = DefaultQuickColors,
+    val favoritePens: List<FavoritePenPreset> = emptyList(),
+    val activePalettePage: Int = 0,
+    val isPenPopoverVisible: Boolean = false,
+    val isFullscreen: Boolean = false,
+    val isReadOnly: Boolean = false,
+    val isCanvasLocked: Boolean = false,
+    val showCustomColorPicker: Boolean = false,
+
+    // Lasso selection state
+    val lassoPath: List<Offset> = emptyList(),
+    val selectedStrokeIndices: Set<Int> = emptySet(),
+
     val canUndo: Boolean = false,
     val canRedo: Boolean = false
 ) {
-    val activeSize: Float get() = toolSizes[activeTool] ?: activeTool.defaultSize
     val isEraserMode: Boolean get() = activeTool == DrawingTool.ERASER
+    val isLassoMode: Boolean get() = activeTool == DrawingTool.LASSO
     val isInEditor: Boolean get() = activeNoteId != null
+    val hasSelection: Boolean get() = selectedStrokeIndices.isNotEmpty()
+
+    val currentColor: Color
+        get() = if (activeTool == DrawingTool.HIGHLIGHTER) highlighterColor else selectedColor
+
+    val currentThickness: Int
+        get() = when (activeTool) {
+            DrawingTool.HIGHLIGHTER -> highlighterThickness
+            DrawingTool.ERASER -> eraserThickness
+            else -> penThickness
+        }
+
+    val currentOpacity: Int
+        get() = if (activeTool == DrawingTool.HIGHLIGHTER) highlighterOpacity else penOpacity
+
+    val isCurrentPenFavorited: Boolean
+        get() = favoritePens.any {
+            it.penStyle == activePenStyle &&
+                it.color == selectedColor &&
+                it.thickness == penThickness &&
+                it.opacity == penOpacity
+        }
 
     val filteredNotes: List<NoteSummary>
         get() {
@@ -82,7 +188,6 @@ data class NotesUiState(
         }
 }
 
-private const val HIGHLIGHTER_ALPHA = 0.35f
 private const val MAX_HISTORY_SIZE = 50
 private const val TEXT_SAVE_DEBOUNCE_MS = 350L
 
@@ -93,9 +198,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     private val _uiState = MutableStateFlow(NotesUiState())
     val uiState: StateFlow<NotesUiState> = _uiState.asStateFlow()
 
-    private val _currentBrush = MutableStateFlow(
-        buildBrush(DrawingTool.PEN, InkColorPalette.first(), DrawingTool.PEN.defaultSize)
-    )
+    private val _currentBrush = MutableStateFlow(buildBrushFromState(_uiState.value))
     val currentBrush: StateFlow<Brush> = _currentBrush.asStateFlow()
 
     private val history = mutableListOf<List<Stroke>>(emptyList())
@@ -148,7 +251,12 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                 canUndo = false,
                 canRedo = false,
                 activeTool = DrawingTool.PEN,
-                selectedColor = InkColorPalette.first()
+                isPenPopoverVisible = false,
+                isReadOnly = false,
+                isCanvasLocked = false,
+                isFullscreen = false,
+                lassoPath = emptyList(),
+                selectedStrokeIndices = emptySet()
             )
         }
         refreshBrush()
@@ -165,7 +273,6 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                 doc.bodyText.isNotBlank() -> EditorMode.TEXT
                 else -> EditorMode.DRAW
             }
-            val defaultInk = if (doc.pageColor.isDark) Color.White else InkColorPalette.first()
             _uiState.update {
                 it.copy(
                     activeNoteId = doc.id,
@@ -183,7 +290,12 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                     canUndo = false,
                     canRedo = false,
                     activeTool = DrawingTool.PEN,
-                    selectedColor = defaultInk
+                    isPenPopoverVisible = false,
+                    isReadOnly = false,
+                    isCanvasLocked = false,
+                    isFullscreen = false,
+                    lassoPath = emptyList(),
+                    selectedStrokeIndices = emptySet()
                 )
             }
             refreshBrush()
@@ -202,7 +314,10 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                 activeNoteId = null,
                 strokes = emptyList(),
                 activeChecklist = emptyList(),
-                isSaving = false
+                isSaving = false,
+                isPenPopoverVisible = false,
+                lassoPath = emptyList(),
+                selectedStrokeIndices = emptySet()
             )
         }
 
@@ -220,7 +335,13 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         debouncedSaveJob?.cancel()
         val noteId = _uiState.value.activeNoteId ?: return
         _uiState.update {
-            it.copy(activeNoteId = null, strokes = emptyList(), activeChecklist = emptyList(), isSaving = false)
+            it.copy(
+                activeNoteId = null,
+                strokes = emptyList(),
+                activeChecklist = emptyList(),
+                isSaving = false,
+                isPenPopoverVisible = false
+            )
         }
         viewModelScope.launch {
             repository.deleteNote(noteId)
@@ -255,8 +376,190 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 state.activeChecklist
             }
-            state.copy(editorMode = mode, activeChecklist = updatedChecklist)
+            state.copy(
+                editorMode = mode,
+                activeChecklist = updatedChecklist,
+                isPenPopoverVisible = false,
+                selectedStrokeIndices = emptySet(),
+                lassoPath = emptyList()
+            )
         }
+    }
+
+    fun toggleFullscreen() {
+        _uiState.update { it.copy(isFullscreen = !it.isFullscreen, isPenPopoverVisible = false) }
+    }
+
+    fun toggleReadOnly() {
+        _uiState.update { it.copy(isReadOnly = !it.isReadOnly, isPenPopoverVisible = false) }
+    }
+
+    fun toggleCanvasLocked() {
+        _uiState.update { it.copy(isCanvasLocked = !it.isCanvasLocked, isPenPopoverVisible = false) }
+    }
+
+    fun setPenPopoverVisible(visible: Boolean) {
+        _uiState.update { it.copy(isPenPopoverVisible = visible) }
+    }
+
+    fun setShowCustomColorPicker(show: Boolean) {
+        _uiState.update { it.copy(showCustomColorPicker = show) }
+    }
+
+    fun setPalettePage(page: Int) {
+        _uiState.update { it.copy(activePalettePage = page.coerceIn(0, PenPalettePages.size)) }
+    }
+
+    fun onToolTapped(tool: DrawingTool) {
+        _uiState.update { state ->
+            if (tool == DrawingTool.PEN && state.editorMode == EditorMode.DRAW && state.activeTool == DrawingTool.PEN) {
+                state.copy(isPenPopoverVisible = !state.isPenPopoverVisible)
+            } else if (tool == DrawingTool.HIGHLIGHTER && state.editorMode == EditorMode.DRAW && state.activeTool == DrawingTool.HIGHLIGHTER) {
+                state.copy(isPenPopoverVisible = !state.isPenPopoverVisible)
+            } else if (tool == DrawingTool.ERASER && state.editorMode == EditorMode.DRAW && state.activeTool == DrawingTool.ERASER) {
+                state.copy(isPenPopoverVisible = !state.isPenPopoverVisible)
+            } else {
+                state.copy(
+                    editorMode = EditorMode.DRAW,
+                    activeTool = tool,
+                    isReadOnly = false,
+                    isPenPopoverVisible = false,
+                    lassoPath = emptyList(),
+                    selectedStrokeIndices = emptySet()
+                )
+            }
+        }
+        refreshBrush()
+    }
+
+    fun selectPenStyle(style: PenStyle) {
+        _uiState.update { state ->
+            state.copy(
+                activeTool = DrawingTool.PEN,
+                activePenStyle = style,
+                penThickness = style.defaultThickness,
+                penOpacity = style.defaultOpacity,
+                strokeTexture = style.defaultTexture
+            )
+        }
+        refreshBrush()
+    }
+
+    fun setStrokeTexture(texture: StrokeTexture) {
+        _uiState.update { state ->
+            val adjustedOpacity = if (texture == StrokeTexture.SOFT && state.penOpacity > 88) {
+                74
+            } else if (texture == StrokeTexture.SOLID && state.activeTool == DrawingTool.PEN && state.penOpacity < 90) {
+                100
+            } else {
+                state.penOpacity
+            }
+            state.copy(strokeTexture = texture, penOpacity = adjustedOpacity)
+        }
+        refreshBrush()
+    }
+
+    fun selectColor(color: Color) {
+        _uiState.update { state ->
+            if (state.hasSelection) {
+                // If user has lasso-selected strokes, apply color directly!
+                return@update state
+            }
+            if (state.activeTool == DrawingTool.HIGHLIGHTER) {
+                state.copy(highlighterColor = color)
+            } else {
+                val updatedQuick = (listOf(color) + state.quickColors.filterNot { it == color }).take(3)
+                state.copy(
+                    selectedColor = color,
+                    activeTool = if (state.activeTool == DrawingTool.ERASER || state.activeTool == DrawingTool.LASSO) DrawingTool.PEN else state.activeTool,
+                    editorMode = EditorMode.DRAW,
+                    quickColors = updatedQuick
+                )
+            }
+        }
+        if (_uiState.value.hasSelection) {
+            recolorSelectedStrokes(color)
+        } else {
+            refreshBrush()
+        }
+    }
+
+    fun selectQuickColor(color: Color) {
+        _uiState.update { state ->
+            if (state.activeTool == DrawingTool.HIGHLIGHTER) {
+                state.copy(highlighterColor = color, editorMode = EditorMode.DRAW)
+            } else {
+                state.copy(
+                    selectedColor = color,
+                    activeTool = DrawingTool.PEN,
+                    editorMode = EditorMode.DRAW
+                )
+            }
+        }
+        refreshBrush()
+    }
+
+    fun setCurrentThickness(value: Int) {
+        val clamped = value.coerceIn(1, 100)
+        _uiState.update { state ->
+            when (state.activeTool) {
+                DrawingTool.HIGHLIGHTER -> state.copy(highlighterThickness = clamped)
+                DrawingTool.ERASER -> state.copy(eraserThickness = clamped.coerceAtLeast(10))
+                else -> state.copy(penThickness = clamped)
+            }
+        }
+        refreshBrush()
+    }
+
+    fun setCurrentOpacity(value: Int) {
+        val clamped = value.coerceIn(10, 100)
+        _uiState.update { state ->
+            if (state.activeTool == DrawingTool.HIGHLIGHTER) {
+                state.copy(highlighterOpacity = clamped)
+            } else {
+                state.copy(penOpacity = clamped)
+            }
+        }
+        refreshBrush()
+    }
+
+    fun toggleFavoriteCurrentPen() {
+        _uiState.update { state ->
+            val existing = state.favoritePens.firstOrNull {
+                it.penStyle == state.activePenStyle &&
+                    it.color == state.selectedColor &&
+                    it.thickness == state.penThickness &&
+                    it.opacity == state.penOpacity
+            }
+            val nextFavs = if (existing != null) {
+                state.favoritePens.filterNot { it.id == existing.id }
+            } else {
+                listOf(
+                    FavoritePenPreset(
+                        penStyle = state.activePenStyle,
+                        color = state.selectedColor,
+                        thickness = state.penThickness,
+                        opacity = state.penOpacity,
+                        texture = state.strokeTexture
+                    )
+                ) + state.favoritePens.take(7)
+            }
+            state.copy(favoritePens = nextFavs)
+        }
+    }
+
+    fun applyFavoritePen(preset: FavoritePenPreset) {
+        _uiState.update {
+            it.copy(
+                activeTool = DrawingTool.PEN,
+                activePenStyle = preset.penStyle,
+                selectedColor = preset.color,
+                penThickness = preset.thickness,
+                penOpacity = preset.opacity,
+                strokeTexture = preset.texture
+            )
+        }
+        refreshBrush()
     }
 
     fun setPageTemplate(template: PageTemplate) {
@@ -266,10 +569,9 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setPageColor(pageColor: PageColor) {
         _uiState.update { state ->
-            // Automatically swap black <-> white ink so strokes remain readable on dark/light paper
             val nextInk = when {
-                pageColor.isDark && state.selectedColor == Color(0xFF111827) -> Color.White
-                !pageColor.isDark && state.selectedColor == Color.White -> Color(0xFF111827)
+                pageColor.isDark && state.selectedColor == Color(0xFF1E1E1E) -> Color.White
+                !pageColor.isDark && state.selectedColor == Color.White -> Color(0xFF1E1E1E)
                 else -> state.selectedColor
             }
             state.copy(
@@ -337,37 +639,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         persistActiveNoteNow()
     }
 
-    fun selectTool(tool: DrawingTool) {
-        _uiState.update { state ->
-            val defaultInk = if (state.activePageColor.isDark) Color.White else Color(0xFF111827)
-            val color = if (tool == DrawingTool.HIGHLIGHTER && (state.selectedColor == Color(0xFF111827) || state.selectedColor == Color.White)) {
-                InkColorPalette.last()
-            } else if (tool != DrawingTool.HIGHLIGHTER && tool != DrawingTool.ERASER && state.selectedColor == InkColorPalette.last()) {
-                defaultInk
-            } else {
-                state.selectedColor
-            }
-            state.copy(activeTool = tool, selectedColor = color)
-        }
-        refreshBrush()
-    }
-
-    fun selectColor(color: Color) {
-        _uiState.update { state ->
-            val nextTool = if (state.activeTool == DrawingTool.ERASER) DrawingTool.PEN else state.activeTool
-            state.copy(selectedColor = color, activeTool = nextTool)
-        }
-        refreshBrush()
-    }
-
-    fun setToolSize(size: Float) {
-        _uiState.update { state ->
-            val clamped = size.coerceIn(state.activeTool.minSize, state.activeTool.maxSize)
-            state.copy(toolSizes = state.toolSizes + (state.activeTool to clamped))
-        }
-        refreshBrush()
-    }
-
+    // Stroke authoring & history
     fun onStrokesFinished(finishedStrokes: List<Stroke>) {
         if (finishedStrokes.isEmpty()) return
         val current = history.getOrElse(historyIndex) { emptyList() }
@@ -382,6 +654,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 strokes = snapshot,
+                selectedStrokeIndices = emptySet(),
                 activeUpdatedAt = System.currentTimeMillis(),
                 canUndo = historyIndex > 0,
                 canRedo = historyIndex < history.size - 1
@@ -397,6 +670,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 strokes = snapshot,
+                selectedStrokeIndices = emptySet(),
                 activeUpdatedAt = System.currentTimeMillis(),
                 canUndo = historyIndex > 0,
                 canRedo = historyIndex < history.size - 1
@@ -408,9 +682,11 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     fun clearAllStrokes() {
         if (_uiState.value.strokes.isEmpty()) return
         commitStrokes(emptyList())
+        _uiState.update { it.copy(selectedStrokeIndices = emptySet(), isPenPopoverVisible = false) }
         persistActiveNoteNow()
     }
 
+    // Geometry-based eraser
     fun startErase() {
         previousErasePoint = null
     }
@@ -430,7 +706,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         if (currentStrokes.isEmpty()) return
 
         val segment = MutableSegment(prev, currentPt)
-        val padding = _uiState.value.activeSize / 2f
+        val padding = (_uiState.value.eraserThickness * 0.9f).coerceAtLeast(14f)
         val eraserShape = MutableParallelogram().populateFromSegmentAndPadding(segment, padding)
 
         val remaining = currentStrokes.filterNot { stroke ->
@@ -439,6 +715,80 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         if (remaining.size != currentStrokes.size) {
             commitStrokes(remaining)
         }
+    }
+
+    // Lasso selection
+    fun startLasso(point: Offset) {
+        _uiState.update { it.copy(lassoPath = listOf(point), selectedStrokeIndices = emptySet()) }
+    }
+
+    fun extendLasso(point: Offset) {
+        _uiState.update { it.copy(lassoPath = it.lassoPath + point) }
+    }
+
+    fun finishLasso() {
+        val state = _uiState.value
+        val polygon = state.lassoPath
+        if (polygon.size < 3) {
+            _uiState.update { it.copy(lassoPath = emptyList(), selectedStrokeIndices = emptySet()) }
+            return
+        }
+        val selected = mutableSetOf<Int>()
+        state.strokes.forEachIndexed { idx, stroke ->
+            val box = stroke.shape.computeBoundingBox() ?: return@forEachIndexed
+            val cx = (box.xMin + box.xMax) / 2f
+            val cy = (box.yMin + box.yMax) / 2f
+            if (isPointInPolygon(cx, cy, polygon)) {
+                selected.add(idx)
+            }
+        }
+        _uiState.update { it.copy(lassoPath = emptyList(), selectedStrokeIndices = selected) }
+    }
+
+    fun deleteSelectedStrokes() {
+        val state = _uiState.value
+        if (state.selectedStrokeIndices.isEmpty()) return
+        val remaining = state.strokes.filterIndexed { idx, _ -> idx !in state.selectedStrokeIndices }
+        commitStrokes(remaining)
+        _uiState.update { it.copy(selectedStrokeIndices = emptySet()) }
+        persistActiveNoteNow()
+    }
+
+    fun recolorSelectedStrokes(newColor: Color) {
+        val state = _uiState.value
+        if (state.selectedStrokeIndices.isEmpty()) return
+        val updated = state.strokes.mapIndexed { idx, stroke ->
+            if (idx in state.selectedStrokeIndices) {
+                val alpha = stroke.brush.colorLong.let {
+                    if (stroke.brush.family == StockBrushes.highlighter()) 0.35f else 1f
+                }
+                stroke.copy(brush = stroke.brush.copyWithComposeColor(newColor.copy(alpha = alpha)))
+            } else {
+                stroke
+            }
+        }
+        commitStrokes(updated)
+        persistActiveNoteNow()
+    }
+
+    fun clearSelection() {
+        _uiState.update { it.copy(selectedStrokeIndices = emptySet(), lassoPath = emptyList()) }
+    }
+
+    private fun isPointInPolygon(px: Float, py: Float, polygon: List<Offset>): Boolean {
+        var inside = false
+        var j = polygon.lastIndex
+        for (i in polygon.indices) {
+            val xi = polygon[i].x
+            val yi = polygon[i].y
+            val xj = polygon[j].x
+            val yj = polygon[j].y
+            val intersects = ((yi > py) != (yj > py)) &&
+                (px < (xj - xi) * (py - yi) / ((yj - yi).takeIf { it != 0f } ?: 0.0001f) + xi)
+            if (intersects) inside = !inside
+            j = i
+        }
+        return inside
     }
 
     private fun resetHistory(initialStrokes: List<Stroke>) {
@@ -509,26 +859,38 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun refreshBrush() {
         val state = _uiState.value
-        if (state.activeTool == DrawingTool.ERASER) return
-        _currentBrush.value = buildBrush(state.activeTool, state.selectedColor, state.activeSize)
+        if (state.activeTool == DrawingTool.ERASER || state.activeTool == DrawingTool.LASSO) return
+        _currentBrush.value = buildBrushFromState(state)
     }
 
-    private fun buildBrush(tool: DrawingTool, color: Color, size: Float): Brush {
-        val family: BrushFamily = when (tool) {
-            DrawingTool.MARKER -> StockBrushes.marker()
-            DrawingTool.HIGHLIGHTER -> StockBrushes.highlighter()
+    private fun buildBrushFromState(state: NotesUiState): Brush {
+        val isHighlighter = state.activeTool == DrawingTool.HIGHLIGHTER
+        val family: BrushFamily = when {
+            isHighlighter -> StockBrushes.highlighter()
+            state.activePenStyle == PenStyle.BALLPOINT -> StockBrushes.marker()
+            state.activePenStyle == PenStyle.BRUSH -> StockBrushes.marker()
             else -> StockBrushes.pressurePen()
         }
-        val adjustedColor = if (tool == DrawingTool.HIGHLIGHTER) {
-            color.copy(alpha = HIGHLIGHTER_ALPHA)
+        val baseColor = if (isHighlighter) state.highlighterColor else state.selectedColor
+        val opacityPct = if (isHighlighter) state.highlighterOpacity else state.penOpacity
+        val alpha = (opacityPct / 100f).coerceIn(0.1f, 1f)
+        val rawSize = if (isHighlighter) {
+            10f + (state.highlighterThickness / 100f) * 46f
         } else {
-            color.copy(alpha = 1f)
+            val scale = when (state.activePenStyle) {
+                PenStyle.FOUNTAIN -> 0.24f
+                PenStyle.CALLIGRAPHY -> 0.34f
+                PenStyle.BALLPOINT -> 0.20f
+                PenStyle.PENCIL -> 0.28f
+                PenStyle.BRUSH -> 0.48f
+            }
+            2f + state.penThickness * scale
         }
-        val safeSize = size.coerceAtLeast(1f)
+        val safeSize = rawSize.coerceAtLeast(1.5f)
         val epsilon = (safeSize * 0.02f).coerceIn(0.05f, 0.2f).coerceAtMost(safeSize)
         return Brush.createWithComposeColor(
             family = family,
-            color = adjustedColor,
+            color = baseColor.copy(alpha = alpha),
             size = safeSize,
             epsilon = epsilon
         )
