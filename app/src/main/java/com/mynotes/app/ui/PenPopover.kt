@@ -242,7 +242,21 @@ fun FloatingPenPopover(
                     HorizontalDivider(color = Color(0xFFE5E7EB), thickness = 1.dp)
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Live Stroke Preview reflecting active pen style, thickness, opacity & color
+                LiveStrokePreview(
+                    isHighlighter = uiState.activeTool == DrawingTool.HIGHLIGHTER,
+                    penStyle = uiState.activePenStyle,
+                    color = uiState.currentColor,
+                    thickness = uiState.currentThickness,
+                    opacityPct = uiState.currentOpacity,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
 
                 // Thickness Slider (-  [• • 30 • •]  +)
                 NumberedStepSlider(
@@ -833,6 +847,158 @@ private fun IllustratedPenItem(
             maxLines = 1,
             modifier = Modifier.padding(bottom = 3.dp)
         )
+    }
+}
+
+@Composable
+private fun LiveStrokePreview(
+    isHighlighter: Boolean,
+    penStyle: PenStyle,
+    color: Color,
+    thickness: Int,
+    opacityPct: Int,
+    modifier: Modifier = Modifier
+) {
+    val alpha = (opacityPct / 100f).coerceIn(0.1f, 1f)
+    val effectiveColor = color.copy(alpha = if (isHighlighter) alpha.coerceAtMost(0.42f) else alpha)
+
+    Surface(
+        modifier = modifier.height(44.dp),
+        shape = RoundedCornerShape(14.dp),
+        color = Color(0xFFF3F4F6),
+        border = BorderStroke(1.dp, Color(0x14000000))
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 18.dp, vertical = 6.dp)
+        ) {
+            val h = size.height
+            val w = size.width
+            val midY = h / 2f
+            val basePx = when {
+                isHighlighter -> (8f + thickness * 0.20f).dp.toPx()
+                penStyle == PenStyle.FOUNTAIN -> (1.6f + thickness * 0.14f).dp.toPx()
+                penStyle == PenStyle.BALLPOINT -> (1.2f + thickness * 0.09f).dp.toPx()
+                penStyle == PenStyle.FINELINER -> (1.0f + thickness * 0.06f).dp.toPx()
+                else -> (2.0f + thickness * 0.16f).dp.toPx()
+            }.coerceIn(1.5f, h * 0.86f)
+
+            val steps = 42
+            fun sampleY(t: Float): Float =
+                midY - kotlin.math.sin(t * kotlin.math.PI.toFloat() * 2f) * (h * 0.24f)
+
+            when {
+                isHighlighter -> {
+                    val p = Path().apply {
+                        moveTo(0f, sampleY(0f))
+                        for (i in 1..steps) {
+                            val t = i.toFloat() / steps
+                            lineTo(w * t, sampleY(t))
+                        }
+                    }
+                    drawPath(
+                        path = p,
+                        color = effectiveColor,
+                        style = Stroke(width = basePx, cap = StrokeCap.Butt, join = StrokeJoin.Round)
+                    )
+                }
+                penStyle == PenStyle.FOUNTAIN -> {
+                    // Variable-width tapered S-curve preview showing thin entry, pressure swell & tapered exit
+                    for (i in 0 until steps) {
+                        val t0 = i.toFloat() / steps
+                        val t1 = (i + 1).toFloat() / steps
+                        val tMid = (t0 + t1) * 0.5f
+                        val startTaper = (tMid / 0.16f).coerceIn(0.28f, 1f)
+                        val endTaper = ((1f - tMid) / 0.20f).coerceIn(0.22f, 1f)
+                        val swell = 0.78f + 0.36f * kotlin.math.sin(tMid * kotlin.math.PI.toFloat())
+                        val segW = (basePx * startTaper * endTaper * swell).coerceAtLeast(1.2f)
+                        drawLine(
+                            color = effectiveColor,
+                            start = Offset(w * t0, sampleY(t0)),
+                            end = Offset(w * t1, sampleY(t1)),
+                            strokeWidth = segW,
+                            cap = StrokeCap.Round
+                        )
+                    }
+                }
+                penStyle == PenStyle.PENCIL || penStyle == PenStyle.PASTEL || penStyle == PenStyle.SKETCH_PENCIL || penStyle == PenStyle.CHARCOAL -> {
+                    val haloPath = Path().apply {
+                        moveTo(0f, sampleY(0f))
+                        for (i in 1..steps) {
+                            val t = i.toFloat() / steps
+                            lineTo(w * t, sampleY(t))
+                        }
+                    }
+                    drawPath(
+                        path = haloPath,
+                        color = effectiveColor.copy(alpha = (effectiveColor.alpha * 0.24f)),
+                        style = Stroke(width = basePx * 1.45f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                    drawPath(
+                        path = haloPath,
+                        color = effectiveColor.copy(alpha = (effectiveColor.alpha * 0.72f)),
+                        style = Stroke(
+                            width = basePx,
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round,
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(9f, 2f, 4f, 2f))
+                        )
+                    )
+                }
+                penStyle == PenStyle.DASHED -> {
+                    val p = Path().apply {
+                        moveTo(0f, sampleY(0f))
+                        for (i in 1..steps) {
+                            val t = i.toFloat() / steps
+                            lineTo(w * t, sampleY(t))
+                        }
+                    }
+                    drawPath(
+                        path = p,
+                        color = effectiveColor,
+                        style = Stroke(
+                            width = basePx,
+                            cap = StrokeCap.Round,
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 9f))
+                        )
+                    )
+                }
+                penStyle == PenStyle.NEON -> {
+                    val p = Path().apply {
+                        moveTo(0f, sampleY(0f))
+                        for (i in 1..steps) {
+                            val t = i.toFloat() / steps
+                            lineTo(w * t, sampleY(t))
+                        }
+                    }
+                    drawPath(
+                        path = p,
+                        color = effectiveColor.copy(alpha = 0.28f),
+                        style = Stroke(width = basePx * 2.0f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                    drawPath(
+                        path = p,
+                        color = effectiveColor,
+                        style = Stroke(width = basePx * 0.75f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                }
+                else -> {
+                    val p = Path().apply {
+                        moveTo(0f, sampleY(0f))
+                        for (i in 1..steps) {
+                            val t = i.toFloat() / steps
+                            lineTo(w * t, sampleY(t))
+                        }
+                    }
+                    drawPath(
+                        path = p,
+                        color = effectiveColor,
+                        style = Stroke(width = basePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                }
+            }
+        }
     }
 }
 

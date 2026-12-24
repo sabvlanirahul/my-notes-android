@@ -914,6 +914,56 @@ object NoteIcons {
         }
     }
 
+    val TouchFinger: ImageVector by lazy {
+        strokeIcon("TouchFinger") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(12f, 11f)
+                verticalLineTo(5.5f)
+                curveTo(12f, 4.4f, 12.9f, 3.5f, 14f, 3.5f)
+                curveTo(15.1f, 3.5f, 16f, 4.4f, 16f, 5.5f)
+                verticalLineTo(12f)
+                moveTo(16f, 10.5f)
+                curveTo(16.9f, 10.5f, 17.8f, 11.1f, 18.2f, 12f)
+                lineTo(19.6f, 15.2f)
+                curveTo(20.1f, 16.4f, 19.8f, 17.9f, 18.9f, 18.9f)
+                lineTo(17.5f, 20.5f)
+                horizontalLineTo(9.5f)
+                lineTo(6.5f, 16.5f)
+                curveTo(5.8f, 15.6f, 5.9f, 14.3f, 6.7f, 13.6f)
+                curveTo(7.5f, 12.9f, 8.7f, 13f, 9.4f, 13.8f)
+                lineTo(10.5f, 15f)
+                verticalLineTo(11f)
+            }
+        }
+    }
+
+    val Infinity: ImageVector by lazy {
+        strokeIcon("Infinity") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2.0f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(18.2f, 8.4f)
+                curveTo(20.2f, 8.4f, 21.8f, 10f, 21.8f, 12f)
+                curveTo(21.8f, 14f, 20.2f, 15.6f, 18.2f, 15.6f)
+                curveTo(15.6f, 15.6f, 13.8f, 13.4f, 12f, 12f)
+                curveTo(10.2f, 10.6f, 8.4f, 8.4f, 5.8f, 8.4f)
+                curveTo(3.8f, 8.4f, 2.2f, 10f, 2.2f, 12f)
+                curveTo(2.2f, 14f, 3.8f, 15.6f, 5.8f, 15.6f)
+                curveTo(8.4f, 15.6f, 10.2f, 13.4f, 12f, 12f)
+                curveTo(13.8f, 10.6f, 15.6f, 8.4f, 18.2f, 8.4f)
+                close()
+            }
+        }
+    }
+
     private fun strokeIcon(name: String, block: ImageVector.Builder.() -> Unit): ImageVector {
         return ImageVector.Builder(
             name = name,

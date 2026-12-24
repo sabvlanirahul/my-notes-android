@@ -48,13 +48,72 @@ class DocumentImporter(context: Context) {
     }
 
     private val pdfMutex = Mutex()
-    private val pageCache = object : LruCache<String, Bitmap>(12) {}
+    private val cacheSizeKb: Int = minOf(
+        48 * 1024,
+        (Runtime.getRuntime().maxMemory() / 1024L / 8L).toInt()
+    ).coerceAtLeast(16 * 1024)
+    private val pageCache = object : LruCache<String, Bitmap>(cacheSizeKb) {
+        override fun sizeOf(key: String, value: Bitmap): Int =
+            (value.byteCount / 1024).coerceAtLeast(1)
+    }
     private val aspectRatioCache = mutableMapOf<String, List<Float>>()
+
+    private val rendererLock = Any()
+
+    // Reusable active PdfRenderer so scrolling 100+ page PDFs never re-parses the file header per page
+    private var activeRendererFileName: String? = null
+    private var activePfd: ParcelFileDescriptor? = null
+    private var activeRenderer: PdfRenderer? = null
 
     fun resolveFile(storedFileName: String?): File? {
         if (storedFileName.isNullOrBlank()) return null
         val f = File(importsDir, storedFileName)
         return if (f.exists()) f else null
+    }
+
+    fun closeActiveRenderer() = synchronized(rendererLock) {
+        runCatching { activeRenderer?.close() }
+        runCatching { activePfd?.close() }
+        activeRenderer = null
+        activePfd = null
+        activeRendererFileName = null
+    }
+
+    private fun obtainRenderer(storedFileName: String): PdfRenderer? = synchronized(rendererLock) {
+        if (activeRendererFileName == storedFileName && activeRenderer != null) {
+            return activeRenderer
+        }
+        closeActiveRenderer()
+        val file = resolveFile(storedFileName) ?: return null
+        return runCatching {
+            val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+            val renderer = PdfRenderer(pfd)
+            activePfd = pfd
+            activeRenderer = renderer
+            activeRendererFileName = storedFileName
+            renderer
+        }.getOrNull()
+    }
+
+    fun getCachedPdfPageBitmap(
+        storedFileName: String,
+        pageIndex: Int,
+        preferredWidthPx: Int = 1440
+    ): Bitmap? {
+        val bucketWidth = bucketWidth(preferredWidthPx)
+        pageCache.get("$storedFileName#$pageIndex#$bucketWidth")?.let { if (!it.isRecycled) return it }
+        // Fallback: return any cached resolution for instant flicker-free display while sharpening
+        val prefix = "$storedFileName#$pageIndex#"
+        return pageCache.snapshot().entries
+            .firstOrNull { it.key.startsWith(prefix) && !it.value.isRecycled }
+            ?.value
+    }
+
+    private fun bucketWidth(rawPx: Int): Int = when {
+        rawPx <= 1150 -> 1080
+        rawPx <= 1650 -> 1440
+        rawPx <= 2200 -> 1920
+        else -> 2560
     }
 
     fun duplicateFile(storedFileName: String?, newNoteId: String): String? {
@@ -70,10 +129,12 @@ class DocumentImporter(context: Context) {
 
     fun deleteFile(storedFileName: String?) {
         if (storedFileName.isNullOrBlank()) return
+        if (activeRendererFileName == storedFileName) {
+            closeActiveRenderer()
+        }
         val f = File(importsDir, storedFileName)
         if (f.exists()) f.delete()
         aspectRatioCache.remove(storedFileName)
-        // Clear any cached bitmaps belonging to this file
         val prefix = "$storedFileName#"
         pageCache.snapshot().keys.filter { it.startsWith(prefix) }.forEach { pageCache.remove(it) }
     }
@@ -90,7 +151,6 @@ class DocumentImporter(context: Context) {
                 mimeType.startsWith("image/") || ext in IMAGE_EXTENSIONS -> importImage(noteId, uri, displayName, ext)
                 mimeType.startsWith("text/") || ext in TEXT_EXTENSIONS -> importText(uri, displayName)
                 else -> {
-                    // Fallback: attempt UTF-8 text if small, otherwise report unsupported format
                     val sample = resolver.openInputStream(uri)?.use { input ->
                         val buf = ByteArray(256)
                         val count = input.read(buf)
@@ -149,6 +209,9 @@ class DocumentImporter(context: Context) {
     }
 
     private fun clearCacheFor(storedFileName: String) {
+        if (activeRendererFileName == storedFileName) {
+            closeActiveRenderer()
+        }
         aspectRatioCache.remove(storedFileName)
         val prefix = "$storedFileName#"
         pageCache.snapshot().keys.filter { it.startsWith(prefix) }.forEach { pageCache.remove(it) }
@@ -156,18 +219,14 @@ class DocumentImporter(context: Context) {
 
     suspend fun getPdfPageAspectRatios(storedFileName: String): List<Float> = withContext(Dispatchers.IO) {
         aspectRatioCache[storedFileName]?.let { return@withContext it }
-        val file = resolveFile(storedFileName) ?: return@withContext emptyList()
         pdfMutex.withLock {
             aspectRatioCache[storedFileName]?.let { return@withLock it }
+            val renderer = obtainRenderer(storedFileName) ?: return@withLock emptyList()
             val ratios = runCatching {
-                ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
-                    PdfRenderer(pfd).use { renderer ->
-                        List(renderer.pageCount) { idx ->
-                            renderer.openPage(idx).use { page ->
-                                (page.width.toFloat() / page.height.coerceAtLeast(1).toFloat())
-                                    .coerceIn(0.38f, 2.6f)
-                            }
-                        }
+                List(renderer.pageCount) { idx ->
+                    renderer.openPage(idx).use { page ->
+                        (page.width.toFloat() / page.height.coerceAtLeast(1).toFloat())
+                            .coerceIn(0.38f, 2.6f)
                     }
                 }
             }.getOrDefault(emptyList())
@@ -193,28 +252,24 @@ class DocumentImporter(context: Context) {
         pageIndex: Int,
         targetWidthPx: Int = 1440
     ): Bitmap? = withContext(Dispatchers.IO) {
-        val safeWidth = targetWidthPx.coerceIn(720, 1800)
+        val safeWidth = bucketWidth(targetWidthPx.coerceIn(720, 2600))
         val cacheKey = "$storedFileName#$pageIndex#$safeWidth"
         pageCache.get(cacheKey)?.let { if (!it.isRecycled) return@withContext it }
 
-        val file = resolveFile(storedFileName) ?: return@withContext null
         pdfMutex.withLock {
             pageCache.get(cacheKey)?.let { if (!it.isRecycled) return@withLock it }
+            val renderer = obtainRenderer(storedFileName) ?: return@withLock null
+            if (pageIndex !in 0 until renderer.pageCount) return@withLock null
             runCatching {
-                ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
-                    PdfRenderer(pfd).use { renderer ->
-                        if (pageIndex !in 0 until renderer.pageCount) return@use null
-                        renderer.openPage(pageIndex).use { page ->
-                            val scale = safeWidth.toFloat() / page.width.coerceAtLeast(1).toFloat()
-                            val outW = safeWidth
-                            val outH = (page.height * scale).toInt().coerceIn(200, 3200)
-                            val bitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
-                            bitmap.eraseColor(Color.WHITE)
-                            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                            pageCache.put(cacheKey, bitmap)
-                            bitmap
-                        }
-                    }
+                renderer.openPage(pageIndex).use { page ->
+                    val scale = safeWidth.toFloat() / page.width.coerceAtLeast(1).toFloat()
+                    val outW = safeWidth
+                    val outH = (page.height * scale).toInt().coerceIn(200, 3800)
+                    val bitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+                    bitmap.eraseColor(Color.WHITE)
+                    page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    pageCache.put(cacheKey, bitmap)
+                    bitmap
                 }
             }.getOrNull()
         }

@@ -62,6 +62,8 @@ fun NotesListScreen(
     uiState: NotesUiState,
     onSearchChange: (String) -> Unit,
     onCreateNote: (EditorMode) -> Unit,
+    onCreateInfiniteNote: () -> Unit,
+    onOpenPenTestPage: () -> Unit,
     onImportPdf: () -> Unit,
     onImportImage: () -> Unit,
     onImportDocument: () -> Unit,
@@ -102,7 +104,7 @@ fun NotesListScreen(
                             IconButton(onClick = { showImportMenu = true }) {
                                 Icon(
                                     imageVector = NoteIcons.ImportFile,
-                                    contentDescription = "Import document"
+                                    contentDescription = "Import or create special note"
                                 )
                             }
                             DropdownMenu(
@@ -131,6 +133,23 @@ fun NotesListScreen(
                                     onClick = {
                                         showImportMenu = false
                                         onImportDocument()
+                                    }
+                                )
+                                androidx.compose.material3.HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text("New infinite canvas") },
+                                    leadingIcon = { Icon(NoteIcons.Infinity, null, modifier = Modifier.size(18.dp)) },
+                                    onClick = {
+                                        showImportMenu = false
+                                        onCreateInfiniteNote()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Pen style test page") },
+                                    leadingIcon = { Icon(NoteIcons.Pen, null, modifier = Modifier.size(18.dp)) },
+                                    onClick = {
+                                        showImportMenu = false
+                                        onOpenPenTestPage()
                                     }
                                 )
                             }

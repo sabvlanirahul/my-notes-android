@@ -2,12 +2,14 @@ package com.mynotes.app.ui
 
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
+import androidx.compose.ui.graphics.Color
 import androidx.ink.brush.Brush
 import androidx.ink.brush.BrushBehavior
 import androidx.ink.brush.BrushCoat
 import androidx.ink.brush.BrushFamily
 import androidx.ink.brush.BrushPaint
 import androidx.ink.brush.BrushTip
+import androidx.ink.brush.InputToolType
 import androidx.ink.brush.SelfOverlap
 import androidx.ink.brush.StockBrushes
 import androidx.ink.brush.TextureBitmapStore
@@ -18,7 +20,12 @@ import androidx.ink.brush.behavior.ProgressDomain
 import androidx.ink.brush.behavior.SourceNode
 import androidx.ink.brush.behavior.TargetNode
 import androidx.ink.brush.compose.createWithComposeColor
+import androidx.ink.strokes.MutableStrokeInputBatch
+import androidx.ink.strokes.Stroke
+import androidx.ink.strokes.StrokeInput
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
 
@@ -272,36 +279,78 @@ object NoteBrushes {
         )
     )
 
-    // ─── PENS SECTION (silky tuned smoothing!) ─────────────────────────────────
+    private fun directBehavior(
+        source: SourceNode.Source,
+        sourceStart: Float,
+        sourceEnd: Float,
+        target: TargetNode.Target,
+        targetStart: Float,
+        targetEnd: Float,
+        outOfRange: OutOfRange = OutOfRange.CLAMP
+    ): BrushBehavior = BrushBehavior(
+        terminalNode = TargetNode(
+            target = target,
+            targetModifierRangeStart = targetStart,
+            targetModifierRangeEnd = targetEnd,
+            input = SourceNode(
+                source = source,
+                sourceValueRangeStart = sourceStart,
+                sourceValueRangeEnd = sourceEnd,
+                sourceOutOfRangeBehavior = outOfRange
+            )
+        )
+    )
 
-    // 1. Fountain Pen
+    // ─── PENS SECTION (silky tuned smoothing, zero start blobs!) ───────────────
+
+    // 1. Fountain Pen (DEFAULT): smooth pressure + speed width, tapered start/end, rounded corners
     val fountainFamily: BrushFamily by lazy {
         BrushFamily(
             coats = listOf(
                 BrushCoat(
                     tip = BrushTip(
-                        scaleX = 0.52f,
-                        scaleY = 1.08f,
-                        cornerRounding = 0.65f,
+                        scaleX = 0.72f,
+                        scaleY = 1.06f,
+                        cornerRounding = 0.94f,
                         rotationDegrees = 35f,
                         behaviors = listOf(
+                            // Smooth start taper eliminates any initial ink blob
+                            directBehavior(
+                                source = SourceNode.Source.DISTANCE_TRAVELED_IN_MULTIPLES_OF_BRUSH_SIZE,
+                                sourceStart = 0f,
+                                sourceEnd = 2.2f,
+                                target = TargetNode.Target.SIZE_MULTIPLIER,
+                                targetStart = 0.62f,
+                                targetEnd = 1.0f
+                            ),
+                            // Graceful tapered tail on pen lift
+                            directBehavior(
+                                source = SourceNode.Source.DISTANCE_REMAINING_IN_MULTIPLES_OF_BRUSH_SIZE,
+                                sourceStart = 0f,
+                                sourceEnd = 2.8f,
+                                target = TargetNode.Target.SIZE_MULTIPLIER,
+                                targetStart = 0.42f,
+                                targetEnd = 1.0f
+                            ),
+                            // Gentle speed response (no 1.30x stationary start blob!)
                             smoothedBehavior(
                                 source = SourceNode.Source.SPEED_IN_MULTIPLES_OF_BRUSH_SIZE_PER_SECOND,
                                 sourceStart = 0f,
-                                sourceEnd = 15f,
-                                target = TargetNode.Target.SIZE_MULTIPLIER,
-                                targetStart = 1.30f,
-                                targetEnd = 0.50f,
-                                dampingSeconds = 0.12f
+                                sourceEnd = 24f,
+                                target = TargetNode.Target.WIDTH_MULTIPLIER,
+                                targetStart = 1.04f,
+                                targetEnd = 0.70f,
+                                dampingSeconds = 0.11f
                             ),
+                            // Smooth pressure sensitivity
                             smoothedBehavior(
                                 source = SourceNode.Source.NORMALIZED_PRESSURE,
                                 sourceStart = 0f,
                                 sourceEnd = 1f,
                                 target = TargetNode.Target.WIDTH_MULTIPLIER,
                                 targetStart = 0.68f,
-                                targetEnd = 1.34f,
-                                dampingSeconds = 0.10f
+                                targetEnd = 1.32f,
+                                dampingSeconds = 0.08f
                             )
                         )
                     ),
@@ -309,7 +358,7 @@ object NoteBrushes {
                 )
             ),
             inputModel = BrushFamily.InputModel.SlidingWindowModel(
-                windowDurationMillis = 30L,
+                windowDurationMillis = 28L,
                 upsamplingFrequencyHz = 180
             )
         )
@@ -323,7 +372,7 @@ object NoteBrushes {
                     tip = BrushTip(
                         scaleX = 0.22f,
                         scaleY = 1.72f,
-                        cornerRounding = 0.10f,
+                        cornerRounding = 0.16f,
                         rotationDegrees = 42f,
                         behaviors = listOf(
                             smoothedBehavior(
@@ -347,7 +396,7 @@ object NoteBrushes {
         )
     }
 
-    // 3. Ballpoint Pen
+    // 3. Ball Pen: uniform even width, smooth rounded ends, zero blobs or sharp corners
     val ballpointFamily: BrushFamily by lazy {
         BrushFamily(
             coats = listOf(
@@ -361,7 +410,7 @@ object NoteBrushes {
                 )
             ),
             inputModel = BrushFamily.InputModel.SlidingWindowModel(
-                windowDurationMillis = 22L,
+                windowDurationMillis = 24L,
                 upsamplingFrequencyHz = 180
             )
         )
@@ -476,31 +525,39 @@ object NoteBrushes {
 
     // ─── PENCILS & ART SECTION (two-coat feathery soft edges!) ─────────────────
 
-    // 8. Classic Graphite Pencil — TWO-COAT smooth feathery chalky look like screenshot!
+    // 8. Classic Graphite Pencil — lighter, textured graphite tooth with soft feathered edge & no start blob
     val pencilTexturedFamily: BrushFamily by lazy {
         BrushFamily(
             coats = listOf(
-                // Coat 0: Soft airy powdery outer halo for feathered anti-harsh edges
+                // Coat 0: Gentle airy powdery halo for soft anti-harsh edges
                 BrushCoat(
                     tip = BrushTip(
-                        scaleX = 1.24f,
-                        scaleY = 1.26f,
+                        scaleX = 1.20f,
+                        scaleY = 1.22f,
                         cornerRounding = 1.0f,
                         behaviors = listOf(
+                            directBehavior(
+                                source = SourceNode.Source.DISTANCE_TRAVELED_IN_MULTIPLES_OF_BRUSH_SIZE,
+                                sourceStart = 0f,
+                                sourceEnd = 2.0f,
+                                target = TargetNode.Target.SIZE_MULTIPLIER,
+                                targetStart = 0.72f,
+                                targetEnd = 1.0f
+                            ),
                             smoothedBehavior(
                                 source = SourceNode.Source.SPEED_IN_MULTIPLES_OF_BRUSH_SIZE_PER_SECOND,
                                 sourceStart = 0f,
-                                sourceEnd = 16f,
+                                sourceEnd = 18f,
                                 target = TargetNode.Target.OPACITY_MULTIPLIER,
-                                targetStart = 0.92f,
-                                targetEnd = 0.42f,
-                                dampingSeconds = 0.16f
+                                targetStart = 0.85f,
+                                targetEnd = 0.36f,
+                                dampingSeconds = 0.14f
                             )
                         )
                     ),
                     paint = BrushPaint(
                         selfOverlap = SelfOverlap.ANY,
-                        colorFunctions = listOf(BrushPaint.ColorFunction.OpacityMultiplier(0.32f)),
+                        colorFunctions = listOf(BrushPaint.ColorFunction.OpacityMultiplier(0.22f)),
                         textureLayers = listOf(
                             BrushPaint.TilingTexture(
                                 clientTextureId = CustomBrushTextureStore.TEX_SOFT_HALO,
@@ -512,20 +569,28 @@ object NoteBrushes {
                         )
                     )
                 ),
-                // Coat 1: Rich velvety stippled core
+                // Coat 1: Lighter velvety stippled graphite core
                 BrushCoat(
                     tip = BrushTip(
-                        scaleX = 0.90f,
-                        scaleY = 0.96f,
-                        cornerRounding = 0.95f,
+                        scaleX = 0.88f,
+                        scaleY = 0.94f,
+                        cornerRounding = 1.0f,
                         behaviors = listOf(
+                            directBehavior(
+                                source = SourceNode.Source.DISTANCE_TRAVELED_IN_MULTIPLES_OF_BRUSH_SIZE,
+                                sourceStart = 0f,
+                                sourceEnd = 2.0f,
+                                target = TargetNode.Target.SIZE_MULTIPLIER,
+                                targetStart = 0.74f,
+                                targetEnd = 1.0f
+                            ),
                             smoothedBehavior(
                                 source = SourceNode.Source.TILT_IN_RADIANS,
                                 sourceStart = 0f,
                                 sourceEnd = (Math.PI / 2).toFloat(),
                                 target = TargetNode.Target.WIDTH_MULTIPLIER,
                                 targetStart = 1.0f,
-                                targetEnd = 2.0f,
+                                targetEnd = 1.85f,
                                 dampingSeconds = 0.12f
                             ),
                             smoothedBehavior(
@@ -533,8 +598,8 @@ object NoteBrushes {
                                 sourceStart = 0f,
                                 sourceEnd = 1f,
                                 target = TargetNode.Target.OPACITY_MULTIPLIER,
-                                targetStart = 0.44f,
-                                targetEnd = 1.0f,
+                                targetStart = 0.38f,
+                                targetEnd = 0.92f,
                                 dampingSeconds = 0.10f
                             ),
                             smoothedBehavior(
@@ -542,14 +607,14 @@ object NoteBrushes {
                                 sourceStart = 0f,
                                 sourceEnd = 18f,
                                 target = TargetNode.Target.OPACITY_MULTIPLIER,
-                                targetStart = 1.0f,
-                                targetEnd = 0.56f,
+                                targetStart = 0.94f,
+                                targetEnd = 0.50f,
                                 dampingSeconds = 0.14f
                             ),
                             noiseBehavior(
                                 target = TargetNode.Target.POSITION_OFFSET_LATERAL_IN_MULTIPLES_OF_BRUSH_SIZE,
-                                targetStart = -0.025f,
-                                targetEnd = 0.025f,
+                                targetStart = -0.02f,
+                                targetEnd = 0.02f,
                                 basePeriodCm = 0.35f,
                                 seed = 77
                             )
@@ -557,12 +622,12 @@ object NoteBrushes {
                     ),
                     paint = BrushPaint(
                         selfOverlap = SelfOverlap.ANY,
-                        colorFunctions = listOf(BrushPaint.ColorFunction.OpacityMultiplier(0.86f)),
+                        colorFunctions = listOf(BrushPaint.ColorFunction.OpacityMultiplier(0.72f)),
                         textureLayers = listOf(
                             BrushPaint.TilingTexture(
                                 clientTextureId = CustomBrushTextureStore.TEX_PENCIL_GRAIN,
-                                sizeX = 1.45f,
-                                sizeY = 1.45f,
+                                sizeX = 1.4f,
+                                sizeY = 1.4f,
                                 sizeUnit = BrushPaint.TextureLayer.SizeUnit.BRUSH_SIZE,
                                 blendMode = BrushPaint.TextureLayer.BlendMode.MODULATE
                             )
@@ -1164,15 +1229,15 @@ object NoteBrushes {
         )
     }
 
-    // Highlighter
+    // Highlighter: wide, see-through, crisp flat tip with zero self-overlap blobs
     val highlighterFamily: BrushFamily by lazy {
         BrushFamily(
             coats = listOf(
                 BrushCoat(
                     tip = BrushTip(
-                        scaleX = 0.40f,
-                        scaleY = 1.55f,
-                        cornerRounding = 0.18f,
+                        scaleX = 0.32f,
+                        scaleY = 1.75f,
+                        cornerRounding = 0.08f,
                         rotationDegrees = 0f
                     ),
                     paint = BrushPaint(selfOverlap = SelfOverlap.DISCARD)
@@ -1281,5 +1346,117 @@ object NoteBrushes {
             size = safeSize,
             epsilon = epsilon
         )
+    }
+
+    /**
+     * Translates all input points of a finished Stroke by (dx, dy) so strokes drawn
+     * in continuous document coordinates are saved cleanly in page-local coordinates.
+     */
+    fun offsetStroke(stroke: Stroke, dx: Float, dy: Float): Stroke {
+        if (abs(dx) < 0.001f && abs(dy) < 0.001f) return stroke
+        val src = stroke.inputs
+        if (src.size == 0) return stroke
+        val scratch = StrokeInput()
+        val dst = MutableStrokeInputBatch()
+        for (i in 0 until src.size) {
+            src.populate(i, scratch)
+            dst.add(
+                type = scratch.toolType,
+                x = scratch.x + dx,
+                y = scratch.y + dy,
+                elapsedTimeMillis = scratch.elapsedTimeMillis,
+                pressure = scratch.pressure,
+                tiltRadians = scratch.tiltRadians,
+                orientationRadians = scratch.orientationRadians
+            )
+        }
+        return Stroke(brush = stroke.brush, inputs = dst)
+    }
+
+    data class PenTestSpec(
+        val pageIndex: Int,
+        val yFraction: Float,
+        val label: String,
+        val brushFamily: BrushFamily,
+        val color: Color,
+        val size: Float,
+        val alpha: Float = 1f,
+        val usePressureWave: Boolean = true
+    )
+
+    /** Ordered showcase rows for the built-in Pen Style Test Page (page 0 + page 1). */
+    fun penTestSpecs(): List<PenTestSpec> = listOf(
+        // Page 0: Core 4 requested styles + Pens
+        PenTestSpec(0, 0.095f, "Fountain Pen (Default) — pressure + speed taper", fountainFamily, Color(0xFF132B3A), 12f),
+        PenTestSpec(0, 0.185f, "Ball Pen — uniform width, rounded ends", ballpointFamily, Color(0xFF1D4ED8), 8f, usePressureWave = false),
+        PenTestSpec(0, 0.275f, "Pencil — lighter, textured graphite grain", pencilTexturedFamily, Color(0xFF334155), 14f, alpha = 0.85f),
+        PenTestSpec(0, 0.365f, "Highlighter — wide, see-through, flat tip", highlighterFamily, Color(0xFFFACC15), 34f, alpha = 0.36f, usePressureWave = false),
+        PenTestSpec(0, 0.465f, "Calligraphy — flat 42° chisel nib", calligraphyFamily, Color(0xFF7C3AED), 14f),
+        PenTestSpec(0, 0.555f, "Gel Pen — silky smooth rollerball", gelFamily, Color(0xFF0F766E), 10f),
+        PenTestSpec(0, 0.645f, "Fineliner — ultra-fine technical line", finelinerFamily, Color(0xFF334155), 5f, usePressureWave = false),
+        PenTestSpec(0, 0.735f, "Marker — broad felt chisel", markerFamily, Color(0xFF0284C7), 20f, usePressureWave = false),
+        PenTestSpec(0, 0.825f, "Dashed — diagram dashed line", dashedFamily, Color(0xFF6D28D9), 9f, usePressureWave = false),
+        // Page 1: Pencils & Art
+        PenTestSpec(1, 0.115f, "Soft Pastel — feathered chalk mist", pastelFamily, Color(0xFF9333EA), 24f, alpha = 0.88f),
+        PenTestSpec(1, 0.225f, "2B Sketch — wide shading lead", sketchPencilFamily, Color(0xFF475569), 18f, alpha = 0.80f),
+        PenTestSpec(1, 0.335f, "Crayon — smooth organic wax", crayonFamily, Color(0xFFEA580C), 20f, alpha = 0.90f),
+        PenTestSpec(1, 0.445f, "Charcoal — smudged dusty stick", charcoalFamily, Color(0xFF1F2937), 22f, alpha = 0.82f),
+        PenTestSpec(1, 0.555f, "Brush — expressive bristle", brushTexturedFamily, Color(0xFF059669), 20f, alpha = 0.90f),
+        PenTestSpec(1, 0.665f, "Watercolor — soft wet-edge wash", watercolorFamily, Color(0xFF06B6D4), 28f, alpha = 0.74f),
+        PenTestSpec(1, 0.775f, "Neon Glow — two-coat glow aura", neonFamily, Color(0xFFEC4899), 18f, usePressureWave = false)
+    )
+
+    /** Builds real Jetpack Ink Stroke samples across pages 0 and 1 for the Pen Style Test Page. */
+    fun buildPenTestPageStrokes(pageWidthPx: Float = 1080f): Map<Int, List<Stroke>> {
+        val pageHeightPx = pageWidthPx / 0.707f
+        val startX = pageWidthPx * 0.08f
+        val endX = pageWidthPx * 0.92f
+        val spanX = endX - startX
+        val ampY = pageHeightPx * 0.017f
+        val byPage = mutableMapOf<Int, MutableList<Stroke>>()
+
+        penTestSpecs().forEach { spec ->
+            val centerY = pageHeightPx * spec.yFraction
+            val steps = 64
+            val batch = MutableStrokeInputBatch()
+            var elapsedMs = 0L
+            for (i in 0..steps) {
+                val t = i.toFloat() / steps
+                val x = startX + spanX * t
+                val y = centerY + sin(t * 2.0 * PI).toFloat() * ampY
+                val pressure = if (spec.usePressureWave) {
+                    (0.18f + 0.78f * sin(t * PI).toFloat()).coerceIn(0.08f, 0.98f)
+                } else {
+                    0.55f
+                }
+                // Faster near the ends, slower at middle peak so speed-sensitive nibs taper nicely
+                val dt = if (spec.usePressureWave) {
+                    (6L + (14f * sin(t * PI)).toLong())
+                } else {
+                    12L
+                }
+                elapsedMs += dt
+                val tilt = (0.25f + 0.15f * cos(t * PI).toFloat())
+                batch.add(
+                    type = InputToolType.STYLUS,
+                    x = x,
+                    y = y,
+                    elapsedTimeMillis = elapsedMs,
+                    pressure = pressure,
+                    tiltRadians = tilt,
+                    orientationRadians = 0.6f
+                )
+            }
+            val eps = (spec.size * 0.02f).coerceIn(0.05f, 0.2f).coerceAtMost(spec.size)
+            val brush = Brush.createWithComposeColor(
+                family = spec.brushFamily,
+                color = spec.color.copy(alpha = spec.alpha),
+                size = spec.size,
+                epsilon = eps
+            )
+            val stroke = Stroke(brush = brush, inputs = batch)
+            byPage.getOrPut(spec.pageIndex) { mutableListOf() }.add(stroke)
+        }
+        return byPage
     }
 }

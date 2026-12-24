@@ -57,6 +57,8 @@ class NotesRepository(context: Context, private val importer: DocumentImporter? 
                     checklistDone = doneCount,
                     pageTemplate = parseTemplate(json.optString("pageTemplate", PageTemplate.PLAIN.name)),
                     pageColor = parseColor(json.optString("pageColor", PageColor.WHITE.name)),
+                    canvasMode = parseCanvasMode(json.optString("canvasMode", CanvasMode.PAGED.name)),
+                    notePageCount = json.optInt("notePageCount", 1).coerceAtLeast(1),
                     attachmentType = attType,
                     attachmentPageCount = json.optInt("attachmentPageCount", 0),
                     isPinned = json.optBoolean("isPinned", false),
@@ -87,17 +89,25 @@ class NotesRepository(context: Context, private val importer: DocumentImporter? 
                 }
             }
             val attFileName = json.optString("attachmentFileName", "").takeIf { it.isNotBlank() }
+            val inferredPages = maxOf(
+                json.optInt("notePageCount", 1),
+                (pageStrokesMap.keys.maxOrNull() ?: 0) + 1,
+                1
+            )
             NoteDocument(
                 id = json.getString("id"),
                 title = json.optString("title", ""),
                 bodyText = json.optString("bodyText", ""),
                 pageTemplate = parseTemplate(json.optString("pageTemplate", PageTemplate.PLAIN.name)),
                 pageColor = parseColor(json.optString("pageColor", PageColor.WHITE.name)),
+                canvasMode = parseCanvasMode(json.optString("canvasMode", CanvasMode.PAGED.name)),
+                notePageCount = inferredPages,
+                lastPageIndex = json.optInt("lastPageIndex", 0).coerceAtLeast(0),
                 checklist = checklist,
                 attachmentType = parseAttachmentType(json.optString("attachmentType", AttachmentType.NONE.name)),
                 attachmentFileName = attFileName,
                 attachmentPageCount = json.optInt("attachmentPageCount", 0),
-                pdfViewMode = parsePdfViewMode(json.optString("pdfViewMode", PdfViewMode.HORIZONTAL.name)),
+                pdfViewMode = parsePdfViewMode(json.optString("pdfViewMode", PdfViewMode.VERTICAL.name)),
                 isPinned = json.optBoolean("isPinned", false),
                 createdAt = json.optLong("createdAt", file.lastModified()),
                 updatedAt = json.optLong("updatedAt", file.lastModified()),
@@ -136,6 +146,9 @@ class NotesRepository(context: Context, private val importer: DocumentImporter? 
                 put("bodyText", document.bodyText)
                 put("pageTemplate", document.pageTemplate.name)
                 put("pageColor", document.pageColor.name)
+                put("canvasMode", document.canvasMode.name)
+                put("notePageCount", document.effectivePageCount)
+                put("lastPageIndex", document.lastPageIndex)
                 put("checklist", checklistArray)
                 put("attachmentType", document.attachmentType.name)
                 put("attachmentFileName", document.attachmentFileName ?: "")
@@ -226,7 +239,10 @@ class NotesRepository(context: Context, private val importer: DocumentImporter? 
         AttachmentType.entries.firstOrNull { it.name == raw } ?: AttachmentType.NONE
 
     private fun parsePdfViewMode(raw: String): PdfViewMode =
-        PdfViewMode.entries.firstOrNull { it.name == raw } ?: PdfViewMode.HORIZONTAL
+        PdfViewMode.entries.firstOrNull { it.name == raw } ?: PdfViewMode.VERTICAL
+
+    private fun parseCanvasMode(raw: String): CanvasMode =
+        CanvasMode.entries.firstOrNull { it.name == raw } ?: CanvasMode.PAGED
 
     private fun noteFile(id: String): File {
         val safeId = id.replace(Regex("[^a-zA-Z0-9_-]"), "_")

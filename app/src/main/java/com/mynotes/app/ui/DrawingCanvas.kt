@@ -1,9 +1,11 @@
 package com.mynotes.app.ui
 
-import android.graphics.Bitmap
 import android.graphics.Matrix
+import android.os.SystemClock
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
@@ -15,13 +17,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
@@ -33,17 +35,15 @@ import androidx.compose.ui.graphics.Matrix as ComposeMatrix
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke as DrawStroke
 import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.withSaveLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -54,21 +54,88 @@ import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import androidx.ink.strokes.Stroke
 import com.mynotes.app.data.PageColor
 import com.mynotes.app.data.PageTemplate
-import kotlin.math.abs
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+
+internal const val PALM_REJECT_COOLDOWN_MS = 450L
 
 /**
- * Flicker-free Jetpack Ink drawing surface supporting:
- * - Velvety textured custom brushes (including Soft Pastel / Chalk & two-coat pencils)
- * - Gapless PDF page (FillWidth, TopCenter — 1:1 coordinate parity with PdfViewer)
- * - Pinch-to-zoom (1x–5x) & two-finger scroll/pan while writing (without losing ink)
- * - Optional stylus-only palm rejection mode (fingers pan/zoom, stylus draws)
- * - Two-finger swipe to switch PDF pages when at 100% zoom
- * - World-space accurate erasing & lasso selection at any zoom level
- * - Synchronous SnapshotStateList wet-to-dry buffer (zero blink on pen lift)
+ * Single shared transform mapping page/document coordinates <-> screen pixels.
+ *   screen = page * zoom + pan
+ *   page   = (screen - pan) / zoom
+ */
+data class PageTransform(
+    val zoom: Float = 1f,
+    val pan: Offset = Offset.Zero
+) {
+    fun pageToScreen(page: Offset): Offset =
+        Offset(page.x * zoom + pan.x, page.y * zoom + pan.y)
+
+    fun screenToPage(screen: Offset): Offset =
+        Offset((screen.x - pan.x) / zoom, (screen.y - pan.y) / zoom)
+
+    /** Forward matrix for CanvasStrokeRenderer (sharp vector re-rasterization at any zoom). */
+    fun toAndroidPageToScreen(): Matrix = Matrix().apply {
+        postScale(zoom, zoom)
+        postTranslate(pan.x, pan.y)
+    }
+
+    /**
+     * Exact inverse matrix mapping pointer screen px -> page/world coordinates.
+     * Built by inverting the exact forward ComposeMatrix (T * S) so wet & dry ink align 1:1.
+     */
+    fun toComposeScreenToPage(): ComposeMatrix = ComposeMatrix().apply {
+        translate(pan.x, pan.y, 0f)
+        scale(zoom, zoom, 1f)
+        invert()
+    }
+}
+
+internal fun drawDryStroke(
+    canvas: androidx.compose.ui.graphics.Canvas,
+    nativeCanvas: android.graphics.Canvas,
+    bounds: androidx.compose.ui.geometry.Rect,
+    renderer: CanvasStrokeRenderer,
+    stroke: Stroke,
+    pageToScreen: Matrix,
+    isDarkPaper: Boolean,
+    multiplyPaint: Paint,
+    srcOverPaint: Paint
+) {
+    if (NoteBrushes.isHighlighterFamily(stroke.brush.family)) {
+        val paint = if (isDarkPaper) srcOverPaint else multiplyPaint
+        canvas.withSaveLayer(bounds, paint) {
+            nativeCanvas.withSave {
+                renderer.draw(
+                    canvas = this,
+                    stroke = stroke,
+                    strokeToScreenTransform = pageToScreen
+                )
+            }
+        }
+    } else {
+        nativeCanvas.withSave {
+            renderer.draw(
+                canvas = this,
+                stroke = stroke,
+                strokeToScreenTransform = pageToScreen
+            )
+        }
+    }
+}
+
+/**
+ * Unbounded Infinite Canvas surface with:
+ * - One shared PageTransform (0.25x–5.0x zoom, unlimited 4-direction pan)
+ * - Crisp screen-DPI tiled paper template & page color
+ * - Sharp vector/mesh dry strokes redrawn directly with strokeToScreenTransform
+ * - Live wet strokes saved in page coordinates via inverse transform
+ * - Samsung Notes input: 1 finger pans with smooth fling (unless finger draw is enabled),
+ *   2 fingers zoom & pan, stylus only writes, palm touches rejected while pen is near/writing.
  */
 @Composable
-fun DrawingSurface(
-    pageKey: String,
+fun InfiniteCanvasSurface(
+    noteId: String,
     strokes: List<Stroke>,
     currentBrush: Brush,
     textureStore: CustomBrushTextureStore,
@@ -77,13 +144,11 @@ fun DrawingSurface(
     isEraserMode: Boolean,
     isLassoMode: Boolean,
     isReadOnly: Boolean,
-    twoFingerScrollEnabled: Boolean,
-    stylusOnlyMode: Boolean,
-    isVerticalPdf: Boolean,
+    fingerDrawingEnabled: Boolean,
     zoom: Float,
     pan: Offset,
     onTransformChange: (Float, Offset) -> Unit,
-    onTwoFingerSwipePage: ((Int) -> Unit)? = null,
+    onPenWritingChange: (Boolean) -> Unit,
     lassoPath: List<Offset>,
     selectedStrokeIndices: Set<Int>,
     onEraseStart: () -> Unit,
@@ -93,74 +158,41 @@ fun DrawingSurface(
     onLassoExtend: (Offset) -> Unit,
     onLassoFinish: () -> Unit,
     onCanvasTapWhenPopoverOpen: (() -> Unit)? = null,
-    backgroundBitmap: Bitmap? = null,
     pageTemplate: PageTemplate = PageTemplate.PLAIN,
     pageColor: PageColor = PageColor.WHITE,
     modifier: Modifier = Modifier
 ) {
     val renderer = remember(textureStore) { CanvasStrokeRenderer.create(textureStore) }
-    val worldToScreenMatrix = remember { Matrix() }
     val multiplyPaint = remember { Paint().apply { blendMode = BlendMode.Multiply } }
     val srcOverPaint = remember { Paint().apply { blendMode = BlendMode.SrcOver } }
     val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f) }
+    val decaySpec = rememberSplineBasedDecay<Offset>()
+    val scope = rememberCoroutineScope()
 
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+    var lastStylusActiveMs by remember { mutableLongStateOf(0L) }
+    var flingJob by remember { mutableStateOf<Job?>(null) }
 
-    // Synchronous SnapshotStateList buffer scoped per page: zero 1-frame wet-to-dry blink
-    val pendingStrokes = remember(pageKey) { mutableStateListOf<Stroke>() }
+    val safeZoom = zoom.coerceIn(0.25f, 5f)
+    val transform = PageTransform(zoom = safeZoom, pan = pan)
+    // Rebuilt when transform changes so InProgressStrokes always gets the exact inverse
+    val screenToPageMatrix = remember(safeZoom, pan.x, pan.y) {
+        transform.toComposeScreenToPage()
+    }
 
-    LaunchedEffect(strokes, pageKey) {
+    // Synchronous wet-to-dry buffer prevents 1-frame blink on pen lift
+    val pendingStrokes = remember(noteId) { mutableStateListOf<Stroke>() }
+    LaunchedEffect(strokes, noteId) {
         if (pendingStrokes.isNotEmpty()) {
-            if (strokes.isEmpty()) {
-                pendingStrokes.clear()
-            } else {
-                pendingStrokes.removeAll { pending -> strokes.any { it === pending } }
-            }
+            if (strokes.isEmpty()) pendingStrokes.clear()
+            else pendingStrokes.removeAll { pending -> strokes.any { it === pending } }
         }
     }
 
-    val safeZoom = zoom.coerceIn(1f, 5f)
-    worldToScreenMatrix.reset()
-    worldToScreenMatrix.postScale(safeZoom, safeZoom)
-    worldToScreenMatrix.postTranslate(pan.x, pan.y)
-
-    // Inverse transform mapping pointer (screen px) -> world/stroke space
-    val pointerToWorldMatrix = remember(safeZoom, pan.x, pan.y) {
-        ComposeMatrix().apply {
-            scale(1f / safeZoom, 1f / safeZoom, 1f)
-            translate(-pan.x, -pan.y, 0f)
-        }
-    }
-
-    fun screenToWorld(offset: Offset): Offset =
-        Offset((offset.x - pan.x) / safeZoom, (offset.y - pan.y) / safeZoom)
-
-    fun clampPan(rawPan: Offset, targetZoom: Float): Offset {
-        if (targetZoom <= 1.01f || viewportSize.width == 0 || viewportSize.height == 0) {
-            return Offset.Zero
-        }
-        val extraW = viewportSize.width * (targetZoom - 1f)
-        val extraH = viewportSize.height * (targetZoom - 1f)
-        // Allow slight vertical breathing room for writing near the bottom of PDFs
-        val verticalAllowance = if (backgroundBitmap != null) {
-            val aspect = backgroundBitmap.width.toFloat() / backgroundBitmap.height.coerceAtLeast(1).toFloat()
-            val contentH = (viewportSize.width / aspect.coerceAtLeast(0.38f)) * targetZoom
-            (contentH - viewportSize.height).coerceAtLeast(extraH)
-        } else {
-            extraH
-        }
-        return Offset(
-            x = rawPan.x.coerceIn(-extraW, 0f),
-            y = rawPan.y.coerceIn(-verticalAllowance, 0f)
-        )
-    }
-
-    val currentZoom by rememberUpdatedState(safeZoom)
-    val currentPan by rememberUpdatedState(pan)
+    val currentTransform by rememberUpdatedState(transform)
+    val currentFingerDraw by rememberUpdatedState(fingerDrawingEnabled)
     val currentOnTransformChange by rememberUpdatedState(onTransformChange)
-    val currentOnSwipePage by rememberUpdatedState(onTwoFingerSwipePage)
-    val currentIsVerticalPdf by rememberUpdatedState(isVerticalPdf)
-    val currentStylusOnly by rememberUpdatedState(stylusOnlyMode)
+    val currentOnPenWriting by rememberUpdatedState(onPenWritingChange)
     val currentOnGetNextBrush by rememberUpdatedState(onGetNextBrush)
     val currentOnStrokesFinished by rememberUpdatedState(onStrokesFinished)
     val currentOnEraseStart by rememberUpdatedState(onEraseStart)
@@ -172,168 +204,166 @@ fun DrawingSurface(
     val currentOnCanvasTapDismiss by rememberUpdatedState(onCanvasTapWhenPopoverOpen)
 
     val stableNextBrush = remember { { currentOnGetNextBrush() } }
-    val stableOnStrokesFinished = remember(pageKey) {
+    val stableOnStrokesFinished = remember(noteId) {
         { newStrokes: List<Stroke> ->
             pendingStrokes.addAll(newStrokes)
             currentOnStrokesFinished(newStrokes)
         }
     }
 
-    var swipeAccum by remember { mutableFloatStateOf(0f) }
-
     Box(
         modifier = modifier
             .fillMaxSize()
             .clipToBounds()
+            .background(pageColor.color)
             .onSizeChanged { viewportSize = it }
-            // Explicit opaque backing prevents compositor flash on pen lift
-            .background(if (backgroundBitmap != null) Color.White else pageColor.color)
-            // Two-finger pinch-zoom & scroll/pan while writing (Initial pass intercepts before InProgressStrokes)
-            .pointerInput(twoFingerScrollEnabled, stylusOnlyMode) {
-                if (!twoFingerScrollEnabled && !stylusOnlyMode) return@pointerInput
+            .pointerInput(noteId) {
                 awaitPointerEventScope {
-                    var flippedInGesture = false
+                    val velocityTracker = VelocityTracker()
+                    var wasPenDown = false
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val now = SystemClock.uptimeMillis()
+
+                        // Track stylus hover AND active strokes for palm rejection
+                        val hasStylusEvent = event.changes.any {
+                            it.type == PointerType.Stylus || it.type == PointerType.Eraser
+                        }
+                        if (hasStylusEvent) {
+                            lastStylusActiveMs = now
+                        }
+                        val stylusDown = event.changes.any {
+                            it.pressed && (it.type == PointerType.Stylus || it.type == PointerType.Eraser)
+                        }
+                        if (stylusDown != wasPenDown) {
+                            wasPenDown = stylusDown
+                            currentOnPenWriting(stylusDown)
+                        }
+
                         val pressed = event.changes.filter { it.pressed }
                         if (pressed.isEmpty()) {
-                            swipeAccum = 0f
-                            flippedInGesture = false
+                            if (event.type == PointerEventType.Release && !currentFingerDraw) {
+                                val velocity = velocityTracker.calculateVelocity()
+                                velocityTracker.resetTracking()
+                                val speedSq = velocity.x * velocity.x + velocity.y * velocity.y
+                                if (speedSq > 200f * 200f && !stylusDown && now - lastStylusActiveMs > PALM_REJECT_COOLDOWN_MS) {
+                                    flingJob?.cancel()
+                                    val startPan = currentTransform.pan
+                                    val fixedZoom = currentTransform.zoom
+                                    flingJob = scope.launch {
+                                        val anim = Animatable(startPan, Offset.VectorConverter)
+                                        anim.animateDecay(Offset(velocity.x, velocity.y), decaySpec) {
+                                            currentOnTransformChange(fixedZoom, value)
+                                        }
+                                    }
+                                }
+                            }
                             continue
                         }
 
-                        val isTwoFinger = twoFingerScrollEnabled && pressed.size >= 2
-                        val isStylusRejectFinger = stylusOnlyMode &&
-                            pressed.size == 1 &&
-                            pressed.first().type != PointerType.Stylus &&
-                            pressed.first().type != PointerType.Eraser
+                        // Cancel any active fling as soon as user touches the canvas
+                        flingJob?.cancel()
 
-                        if (isTwoFinger) {
+                        // Palm rejection: ignore Touch pointers while stylus is down, hovering, or just lifted
+                        val isPalmActive = stylusDown ||
+                            hasStylusEvent ||
+                            (now - lastStylusActiveMs < PALM_REJECT_COOLDOWN_MS)
+
+                        if (isPalmActive && !stylusDown) {
+                            event.changes.filter { it.type == PointerType.Touch }.forEach { it.consume() }
+                            continue
+                        }
+
+                        if (pressed.size >= 2) {
                             val zoomChange = event.calculateZoom()
                             val panChange = event.calculatePan()
                             val centroid = event.calculateCentroid(useCurrent = false)
-                            val oldZoom = currentZoom
-                            val oldPan = currentPan
-
-                            val nextZoom = (oldZoom * zoomChange).coerceIn(1f, 5f)
-                            val effectiveScale = nextZoom / oldZoom
+                            val oldZoom = currentTransform.zoom
+                            val oldPan = currentTransform.pan
+                            val nextZoom = (oldZoom * zoomChange).coerceIn(0.25f, 5f)
+                            val effScale = nextZoom / oldZoom
                             val nextPan = if (centroid != Offset.Unspecified) {
-                                clampPan((oldPan - centroid) * effectiveScale + centroid + panChange, nextZoom)
+                                (oldPan - centroid) * effScale + centroid + panChange
                             } else {
-                                clampPan(oldPan + panChange, nextZoom)
+                                oldPan + panChange
                             }
-
                             currentOnTransformChange(nextZoom, nextPan)
-
-                            // When at 100% zoom on a multi-page PDF, a brisk 2-finger swipe flips pages!
-                            if (nextZoom <= 1.02f && currentOnSwipePage != null && !flippedInGesture) {
-                                val axisDelta = if (currentIsVerticalPdf) panChange.y else panChange.x
-                                swipeAccum += axisDelta
-                                if (abs(swipeAccum) > 130f) {
-                                    flippedInGesture = true
-                                    currentOnSwipePage?.invoke(if (swipeAccum < 0f) 1 else -1)
-                                    swipeAccum = 0f
-                                }
-                            }
+                            velocityTracker.resetTracking()
                             event.changes.forEach { it.consume() }
-                        } else if (isStylusRejectFinger) {
-                            val panChange = event.calculatePan()
-                            if (currentZoom > 1.01f && panChange != Offset.Zero) {
-                                currentOnTransformChange(currentZoom, clampPan(currentPan + panChange, currentZoom))
-                            } else if (currentZoom <= 1.02f && currentOnSwipePage != null && !flippedInGesture) {
-                                val axisDelta = if (currentIsVerticalPdf) panChange.y else panChange.x
-                                swipeAccum += axisDelta
-                                if (abs(swipeAccum) > 130f) {
-                                    flippedInGesture = true
-                                    currentOnSwipePage?.invoke(if (swipeAccum < 0f) 1 else -1)
-                                    swipeAccum = 0f
+                        } else if (pressed.size == 1) {
+                            val p = pressed.first()
+                            if (p.type == PointerType.Touch && isPalmActive) {
+                                p.consume()
+                            } else if (p.type == PointerType.Touch && !currentFingerDraw) {
+                                val panChange = event.calculatePan()
+                                if (panChange != Offset.Zero) {
+                                    currentOnTransformChange(currentTransform.zoom, currentTransform.pan + panChange)
+                                    velocityTracker.addPosition(p.uptimeMillis, p.position)
                                 }
+                                p.consume()
                             }
-                            event.changes.forEach { it.consume() }
                         }
                     }
                 }
             }
     ) {
-        // Layer 0: Paper template & page tint (transformed with zoom/pan)
+        // Layer 0: Crisp screen-DPI infinitely tiled paper template & page color
         PaperBackground(
-            template = if (backgroundBitmap != null) PageTemplate.PLAIN else pageTemplate,
+            template = pageTemplate,
             pageColor = pageColor,
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    transformOrigin = TransformOrigin(0f, 0f)
-                    scaleX = safeZoom
-                    scaleY = safeZoom
-                    translationX = pan.x
-                    translationY = pan.y
-                }
+            offsetX = transform.pan.x,
+            offsetY = transform.pan.y,
+            zoom = transform.zoom,
+            infiniteTiling = true,
+            modifier = Modifier.fillMaxSize()
         )
 
-        // Layer 0.5: Gapless imported PDF page or image background (FillWidth matches PdfViewer 1:1!)
-        if (backgroundBitmap != null && !backgroundBitmap.isRecycled) {
-            val imageBitmap = remember(backgroundBitmap) { backgroundBitmap.asImageBitmap() }
-            Image(
-                bitmap = imageBitmap,
-                contentDescription = "Document page",
-                contentScale = ContentScale.FillWidth,
-                alignment = Alignment.TopCenter,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        transformOrigin = TransformOrigin(0f, 0f)
-                        scaleX = safeZoom
-                        scaleY = safeZoom
-                        translationX = pan.x
-                        translationY = pan.y
-                    }
-            )
-        }
-
-        // Layer 1: Dry ink (+ synchronous pendingStrokes not yet reflected in ViewModel list)
+        // Layer 1: Dry strokes + pending wet-to-dry buffer rendered with shared PageTransform
         Canvas(modifier = Modifier.fillMaxSize()) {
+            // Read transform directly inside draw lambda so Compose ALWAYS invalidates on zoom/pan!
+            val z = transform.zoom
+            val p = transform.pan
+            val pageToScreen = Matrix().apply {
+                postScale(z, z)
+                postTranslate(p.x, p.y)
+            }
             val nativeCanvas = drawContext.canvas.nativeCanvas
             val bounds = drawContext.size.toRect()
 
-            fun drawSingleStroke(stroke: Stroke) {
-                val isHighlighter = NoteBrushes.isHighlighterFamily(stroke.brush.family)
-                if (isHighlighter) {
-                    val paint = if (pageColor.isDark) srcOverPaint else multiplyPaint
-                    drawContext.canvas.withSaveLayer(bounds, paint) {
-                        nativeCanvas.withSave {
-                            renderer.draw(
-                                canvas = this,
-                                stroke = stroke,
-                                strokeToScreenTransform = worldToScreenMatrix
-                            )
-                        }
-                    }
-                } else {
-                    nativeCanvas.withSave {
-                        renderer.draw(
-                            canvas = this,
-                            stroke = stroke,
-                            strokeToScreenTransform = worldToScreenMatrix
-                        )
-                    }
-                }
-            }
-
             for (i in strokes.indices) {
-                drawSingleStroke(strokes[i])
+                drawDryStroke(
+                    canvas = drawContext.canvas,
+                    nativeCanvas = nativeCanvas,
+                    bounds = bounds,
+                    renderer = renderer,
+                    stroke = strokes[i],
+                    pageToScreen = pageToScreen,
+                    isDarkPaper = pageColor.isDark,
+                    multiplyPaint = multiplyPaint,
+                    srcOverPaint = srcOverPaint
+                )
             }
             for (i in pendingStrokes.indices) {
                 val pending = pendingStrokes[i]
                 if (strokes.none { it === pending }) {
-                    drawSingleStroke(pending)
+                    drawDryStroke(
+                        canvas = drawContext.canvas,
+                        nativeCanvas = nativeCanvas,
+                        bounds = bounds,
+                        renderer = renderer,
+                        stroke = pending,
+                        pageToScreen = pageToScreen,
+                        isDarkPaper = pageColor.isDark,
+                        multiplyPaint = multiplyPaint,
+                        srcOverPaint = srcOverPaint
+                    )
                 }
             }
 
-            // World-space lasso selection box & active lasso loop transformed to screen
             if (selectedStrokeIndices.isNotEmpty() || lassoPath.size > 1) {
                 withTransform({
-                    translate(left = pan.x, top = pan.y)
-                    scale(scaleX = safeZoom, scaleY = safeZoom, pivot = Offset.Zero)
+                    translate(left = p.x, top = p.y)
+                    scale(scaleX = z, scaleY = z, pivot = Offset.Zero)
                 }) {
                     if (selectedStrokeIndices.isNotEmpty()) {
                         var minX = Float.POSITIVE_INFINITY
@@ -342,8 +372,8 @@ fun DrawingSurface(
                         var maxY = Float.NEGATIVE_INFINITY
                         var found = false
                         selectedStrokeIndices.forEach { idx ->
-                            val stroke = strokes.getOrNull(idx) ?: return@forEach
-                            val box = stroke.shape.computeBoundingBox() ?: return@forEach
+                            val s = strokes.getOrNull(idx) ?: return@forEach
+                            val box = s.shape.computeBoundingBox() ?: return@forEach
                             minX = minOf(minX, box.xMin)
                             minY = minOf(minY, box.yMin)
                             maxX = maxOf(maxX, box.xMax)
@@ -351,7 +381,7 @@ fun DrawingSurface(
                             found = true
                         }
                         if (found) {
-                            val pad = (10.dp.toPx()) / safeZoom
+                            val pad = (10.dp.toPx()) / z
                             drawRect(
                                 color = Color(0x142563EB),
                                 topLeft = Offset(minX - pad, minY - pad),
@@ -361,29 +391,29 @@ fun DrawingSurface(
                                 color = Color(0xFF2563EB),
                                 topLeft = Offset(minX - pad, minY - pad),
                                 size = Size((maxX - minX) + pad * 2, (maxY - minY) + pad * 2),
-                                style = DrawStroke(width = (1.8.dp.toPx()) / safeZoom, pathEffect = dashEffect)
+                                style = DrawStroke(width = (1.8.dp.toPx()) / z, pathEffect = dashEffect)
                             )
                         }
                     }
 
                     if (lassoPath.size > 1) {
-                        val p = Path().apply {
+                        val path = Path().apply {
                             moveTo(lassoPath.first().x, lassoPath.first().y)
                             for (i in 1 until lassoPath.size) {
                                 lineTo(lassoPath[i].x, lassoPath[i].y)
                             }
                         }
                         drawPath(
-                            path = p,
+                            path = path,
                             color = Color(0xFF2563EB),
-                            style = DrawStroke(width = (2.dp.toPx()) / safeZoom, pathEffect = dashEffect)
+                            style = DrawStroke(width = (2.dp.toPx()) / z, pathEffect = dashEffect)
                         )
                     }
                 }
             }
         }
 
-        // Layer 2: Input handling (popover dismiss / read-only / lasso / eraser / wet ink)
+        // Layer 2: Input handling
         when {
             onCanvasTapWhenPopoverOpen != null -> {
                 Box(
@@ -399,13 +429,13 @@ fun DrawingSurface(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(safeZoom, pan) {
+                        .pointerInput(Unit) {
                             detectDragGestures(
-                                onDragStart = { offset -> currentOnLassoStart(screenToWorld(offset)) },
+                                onDragStart = { currentOnLassoStart(currentTransform.screenToPage(it)) },
                                 onDragEnd = { currentOnLassoFinish() },
                                 onDragCancel = { currentOnLassoFinish() },
                                 onDrag = { change, _ ->
-                                    currentOnLassoExtend(screenToWorld(change.position))
+                                    currentOnLassoExtend(currentTransform.screenToPage(change.position))
                                     change.consume()
                                 }
                             )
@@ -416,17 +446,17 @@ fun DrawingSurface(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(safeZoom, pan) {
+                        .pointerInput(Unit) {
                             detectDragGestures(
                                 onDragStart = { offset ->
-                                    val w = screenToWorld(offset)
+                                    val w = currentTransform.screenToPage(offset)
                                     currentOnEraseStart()
                                     currentOnErase(w.x, w.y)
                                 },
                                 onDragEnd = { currentOnEraseEnd() },
                                 onDragCancel = { currentOnEraseEnd() },
                                 onDrag = { change, _ ->
-                                    val w = screenToWorld(change.position)
+                                    val w = currentTransform.screenToPage(change.position)
                                     currentOnErase(w.x, w.y)
                                     change.consume()
                                 }
@@ -438,7 +468,7 @@ fun DrawingSurface(
                 InProgressStrokes(
                     defaultBrush = currentBrush,
                     nextBrush = stableNextBrush,
-                    pointerEventToWorldTransform = pointerToWorldMatrix,
+                    pointerEventToWorldTransform = screenToPageMatrix,
                     textureBitmapStore = textureStore,
                     onStrokesFinished = stableOnStrokesFinished
                 )

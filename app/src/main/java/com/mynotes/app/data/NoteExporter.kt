@@ -65,11 +65,7 @@ class NoteExporter(
         if (!exportsDir.exists()) exportsDir.mkdirs()
         val pdfDoc = PdfDocument()
         try {
-            val totalPages = if (doc.attachmentType == AttachmentType.PDF && doc.attachmentPageCount > 0) {
-                doc.attachmentPageCount
-            } else {
-                1
-            }
+            val totalPages = doc.effectivePageCount
             val w = viewportWidthPx.coerceIn(720, 1440)
             for (pageIdx in 0 until totalPages) {
                 val h = if (doc.attachmentType == AttachmentType.PDF && doc.attachmentFileName != null) {
@@ -77,7 +73,7 @@ class NoteExporter(
                     val ratio = ratios.getOrElse(pageIdx) { 0.707f }.coerceIn(0.4f, 2.5f)
                     (w / ratio).toInt().coerceIn(480, 2400)
                 } else {
-                    viewportHeightPx.coerceIn(960, 2200)
+                    (w / 0.707f).toInt().coerceIn(960, 2200)
                 }
                 val pageBmp = renderPageToBitmap(doc, pageIdx, w, h)
                 val info = PdfDocument.PageInfo.Builder(w, h, pageIdx + 1).create()

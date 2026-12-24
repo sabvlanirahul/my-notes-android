@@ -17,8 +17,13 @@ enum class AttachmentType {
 }
 
 enum class PdfViewMode(val label: String) {
-    HORIZONTAL("Horizontal"),
-    VERTICAL("Vertical")
+    HORIZONTAL("Single page"),
+    VERTICAL("Continuous")
+}
+
+enum class CanvasMode(val label: String) {
+    PAGED("Pages"),
+    INFINITE("Infinite")
 }
 
 enum class PageTemplate(val label: String) {
@@ -58,6 +63,8 @@ data class NoteSummary(
     val checklistDone: Int = 0,
     val pageTemplate: PageTemplate = PageTemplate.PLAIN,
     val pageColor: PageColor = PageColor.WHITE,
+    val canvasMode: CanvasMode = CanvasMode.PAGED,
+    val notePageCount: Int = 1,
     val attachmentType: AttachmentType = AttachmentType.NONE,
     val attachmentPageCount: Int = 0,
     val isPinned: Boolean = false,
@@ -84,17 +91,27 @@ data class NoteDocument(
     val bodyText: String = "",
     val pageTemplate: PageTemplate = PageTemplate.PLAIN,
     val pageColor: PageColor = PageColor.WHITE,
+    val canvasMode: CanvasMode = CanvasMode.PAGED,
+    val notePageCount: Int = 1,
+    val lastPageIndex: Int = 0,
     val checklist: List<ChecklistItem> = emptyList(),
     val attachmentType: AttachmentType = AttachmentType.NONE,
     val attachmentFileName: String? = null,
     val attachmentPageCount: Int = 0,
-    val pdfViewMode: PdfViewMode = PdfViewMode.HORIZONTAL,
+    val pdfViewMode: PdfViewMode = PdfViewMode.VERTICAL,
     val isPinned: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     val pageStrokes: Map<Int, List<Stroke>> = emptyMap()
 ) {
     val totalStrokeCount: Int get() = pageStrokes.values.sumOf { it.size }
+
+    val effectivePageCount: Int
+        get() = when {
+            attachmentType == AttachmentType.PDF && attachmentPageCount > 0 -> attachmentPageCount
+            canvasMode == CanvasMode.INFINITE -> 1
+            else -> maxOf(notePageCount, (pageStrokes.keys.maxOrNull() ?: 0) + 1, 1)
+        }
 
     val isEffectivelyEmpty: Boolean
         get() = title.isBlank() &&
