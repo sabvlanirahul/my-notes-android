@@ -9,6 +9,139 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 
 object NoteIcons {
+    val Plus: ImageVector by lazy {
+        strokeIcon("Plus") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2.2f,
+                strokeLineCap = StrokeCap.Round
+            ) {
+                moveTo(12f, 5f)
+                verticalLineTo(19f)
+                moveTo(5f, 12f)
+                horizontalLineTo(19f)
+            }
+        }
+    }
+
+    val Back: ImageVector by lazy {
+        strokeIcon("Back") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2.1f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(15f, 18f)
+                lineTo(9f, 12f)
+                lineTo(15f, 6f)
+            }
+        }
+    }
+
+    val Close: ImageVector by lazy {
+        strokeIcon("Close") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2.1f,
+                strokeLineCap = StrokeCap.Round
+            ) {
+                moveTo(18f, 6f)
+                lineTo(6f, 18f)
+                moveTo(6f, 6f)
+                lineTo(18f, 18f)
+            }
+        }
+    }
+
+    val Search: ImageVector by lazy {
+        strokeIcon("Search") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(11f, 4f)
+                curveTo(14.87f, 4f, 18f, 7.13f, 18f, 11f)
+                curveTo(18f, 14.87f, 14.87f, 18f, 11f, 18f)
+                curveTo(7.13f, 18f, 4f, 14.87f, 4f, 11f)
+                curveTo(4f, 7.13f, 7.13f, 4f, 11f, 4f)
+                moveTo(20f, 20f)
+                lineTo(16.2f, 16.2f)
+            }
+        }
+    }
+
+    val Pin: ImageVector by lazy {
+        strokeIcon("Pin") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(12f, 17f)
+                verticalLineTo(22f)
+                moveTo(9f, 4f)
+                horizontalLineTo(15f)
+                lineTo(14f, 10.5f)
+                lineTo(18f, 14.5f)
+                verticalLineTo(16.5f)
+                horizontalLineTo(6f)
+                verticalLineTo(14.5f)
+                lineTo(10f, 10.5f)
+                close()
+            }
+        }
+    }
+
+    val TextTool: ImageVector by lazy {
+        strokeIcon("TextTool") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2.1f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(5f, 6f)
+                horizontalLineTo(19f)
+                moveTo(12f, 6f)
+                verticalLineTo(19f)
+                moveTo(9f, 19f)
+                horizontalLineTo(15f)
+            }
+        }
+    }
+
+    val NoteDoc: ImageVector by lazy {
+        strokeIcon("NoteDoc") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(14f, 3f)
+                horizontalLineTo(7f)
+                curveTo(5.9f, 3f, 5f, 3.9f, 5f, 5f)
+                verticalLineTo(19f)
+                curveTo(5f, 20.1f, 5.9f, 21f, 7f, 21f)
+                horizontalLineTo(17f)
+                curveTo(18.1f, 21f, 19f, 20.1f, 19f, 19f)
+                verticalLineTo(8f)
+                close()
+                moveTo(14f, 3f)
+                verticalLineTo(8f)
+                horizontalLineTo(19f)
+                moveTo(9f, 13f)
+                horizontalLineTo(15f)
+                moveTo(9f, 17f)
+                horizontalLineTo(13f)
+            }
+        }
+    }
+
     val Pen: ImageVector by lazy {
         strokeIcon("Pen") {
             path(

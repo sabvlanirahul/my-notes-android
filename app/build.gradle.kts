@@ -13,8 +13,8 @@ android {
         // Jetpack Ink requires API 26+ (Android 8.0)
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
     }
 
     // Use a fixed debug keystore so every CI build signs with the exact same key,
