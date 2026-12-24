@@ -116,8 +116,8 @@ object NoteBrushes {
             targetModifierRangeStart = targetStart,
             targetModifierRangeEnd = targetEnd,
             input = DampingNode(
-                dampOver = ProgressDomain.TIME_IN_SECONDS,
-                strength = dampingSeconds,
+                dampingSource = ProgressDomain.TIME_IN_SECONDS,
+                dampingGap = dampingSeconds,
                 input = SourceNode(
                     source = source,
                     sourceValueRangeStart = sourceStart,
