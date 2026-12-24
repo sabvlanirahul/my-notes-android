@@ -1,6 +1,8 @@
 package com.mynotes.app.ui
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.net.Uri
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.ink.brush.Brush
@@ -16,8 +18,11 @@ import androidx.ink.geometry.MutableVec
 import androidx.ink.strokes.Stroke
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.mynotes.app.data.AttachmentType
 import com.mynotes.app.data.ChecklistItem
+import com.mynotes.app.data.DocumentImporter
 import com.mynotes.app.data.EditorMode
+import com.mynotes.app.data.ImportedDocumentResult
 import com.mynotes.app.data.NoteDocument
 import com.mynotes.app.data.NoteSummary
 import com.mynotes.app.data.NotesRepository
@@ -67,44 +72,42 @@ data class FavoritePenPreset(
     val texture: StrokeTexture
 )
 
-// Default 3 quick-access color dots shown in the top toolbar (matches reference screenshot)
 val DefaultQuickColors = listOf(
-    Color(0xFFEF6C57), // Coral
-    Color(0xFF7CCBB9), // Mint
-    Color(0xFF132B3A)  // Deep Slate
+    Color(0xFFEF6C57),
+    Color(0xFF7CCBB9),
+    Color(0xFF132B3A)
 )
 
-// Multi-page swatch palettes shown at the bottom of the floating pen popover
 val PenPalettePages: List<List<Color>> = listOf(
     listOf(
-        Color(0xFFEF4444), // Red
-        Color(0xFFFBBF24), // Amber
-        Color(0xFFFEEF24), // Yellow
-        Color(0xFF2DD4BF), // Teal
-        Color(0xFF38BDF8), // Sky Blue
-        Color(0xFF2563EB), // Royal Blue
-        Color(0xFF9333EA), // Violet
-        Color(0xFF1E1E1E)  // Charcoal Black
+        Color(0xFFEF4444),
+        Color(0xFFFBBF24),
+        Color(0xFFFEEF24),
+        Color(0xFF2DD4BF),
+        Color(0xFF38BDF8),
+        Color(0xFF2563EB),
+        Color(0xFF9333EA),
+        Color(0xFF1E1E1E)
     ),
     listOf(
-        Color(0xFFFDA4AF), // Soft Rose
-        Color(0xFFFDBA74), // Peach
-        Color(0xFFFDE68A), // Butter
-        Color(0xFF99F6E4), // Seafoam
-        Color(0xFFBAE6FD), // Baby Blue
-        Color(0xFFC7D2FE), // Periwinkle
-        Color(0xFFE9D5FF), // Lavender
-        Color(0xFF94A3B8)  // Cool Gray
+        Color(0xFFFDA4AF),
+        Color(0xFFFDBA74),
+        Color(0xFFFDE68A),
+        Color(0xFF99F6E4),
+        Color(0xFFBAE6FD),
+        Color(0xFFC7D2FE),
+        Color(0xFFE9D5FF),
+        Color(0xFF94A3B8)
     ),
     listOf(
-        Color(0xFF991B1B), // Maroon
-        Color(0xFF9A3412), // Rust
-        Color(0xFF854D0E), // Ochre
-        Color(0xFF115E59), // Pine
-        Color(0xFF1E3A8A), // Navy
-        Color(0xFF3730A3), // Indigo
-        Color(0xFF581C87), // Plum
-        Color(0xFFFFFFFF)  // Chalk White (dark paper)
+        Color(0xFF991B1B),
+        Color(0xFF9A3412),
+        Color(0xFF854D0E),
+        Color(0xFF115E59),
+        Color(0xFF1E3A8A),
+        Color(0xFF3730A3),
+        Color(0xFF581C87),
+        Color(0xFFFFFFFF)
     )
 )
 
@@ -125,16 +128,25 @@ data class NotesUiState(
     val isSaving: Boolean = false,
     val strokes: List<Stroke> = emptyList(),
 
+    // Imported PDF / Image / Document state
+    val activeAttachmentType: AttachmentType = AttachmentType.NONE,
+    val activeAttachmentFileName: String? = null,
+    val activeAttachmentPageCount: Int = 0,
+    val activePageIndex: Int = 0,
+    val activePageBitmap: Bitmap? = null,
+    val isImporting: Boolean = false,
+    val importError: String? = null,
+
     // Samsung Notes–style top toolbar & floating pen popover state
     val activeTool: DrawingTool = DrawingTool.PEN,
     val activePenStyle: PenStyle = PenStyle.PENCIL,
     val selectedColor: Color = Color(0xFFEF4444),
     val highlighterColor: Color = Color(0xFFFACC15),
-    val penThickness: Int = PenStyle.PENCIL.defaultThickness,       // 1..100
-    val penOpacity: Int = PenStyle.PENCIL.defaultOpacity,           // 10..100
-    val highlighterThickness: Int = 55,                             // 1..100
-    val highlighterOpacity: Int = 35,                               // 10..100
-    val eraserThickness: Int = 44,                                  // 10..100
+    val penThickness: Int = PenStyle.PENCIL.defaultThickness,
+    val penOpacity: Int = PenStyle.PENCIL.defaultOpacity,
+    val highlighterThickness: Int = 55,
+    val highlighterOpacity: Int = 35,
+    val eraserThickness: Int = 44,
     val strokeTexture: StrokeTexture = StrokeTexture.SOFT,
     val quickColors: List<Color> = DefaultQuickColors,
     val favoritePens: List<FavoritePenPreset> = emptyList(),
@@ -156,6 +168,8 @@ data class NotesUiState(
     val isLassoMode: Boolean get() = activeTool == DrawingTool.LASSO
     val isInEditor: Boolean get() = activeNoteId != null
     val hasSelection: Boolean get() = selectedStrokeIndices.isNotEmpty()
+    val isMultiPagePdf: Boolean
+        get() = activeAttachmentType == AttachmentType.PDF && activeAttachmentPageCount > 1
 
     val currentColor: Color
         get() = if (activeTool == DrawingTool.HIGHLIGHTER) highlighterColor else selectedColor
@@ -188,12 +202,18 @@ data class NotesUiState(
         }
 }
 
+private data class PageHistory(
+    val snapshots: MutableList<List<Stroke>>,
+    var index: Int
+)
+
 private const val MAX_HISTORY_SIZE = 50
 private const val TEXT_SAVE_DEBOUNCE_MS = 350L
 
 class NotesViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val repository = NotesRepository(application)
+    private val importer = DocumentImporter(application)
+    private val repository = NotesRepository(application, importer)
 
     private val _uiState = MutableStateFlow(NotesUiState())
     val uiState: StateFlow<NotesUiState> = _uiState.asStateFlow()
@@ -201,8 +221,9 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     private val _currentBrush = MutableStateFlow(buildBrushFromState(_uiState.value))
     val currentBrush: StateFlow<Brush> = _currentBrush.asStateFlow()
 
-    private val history = mutableListOf<List<Stroke>>(emptyList())
-    private var historyIndex = 0
+    // Per-page stroke storage and independent undo/redo history stacks
+    private val pageStrokesMap = mutableMapOf<Int, List<Stroke>>()
+    private val pageHistories = mutableMapOf<Int, PageHistory>()
     private var previousErasePoint: MutableVec? = null
     private var debouncedSaveJob: Job? = null
     private var isNewUnsavedNote = false
@@ -212,6 +233,10 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun getCurrentBrush(): Brush = _currentBrush.value
+
+    fun dismissImportError() {
+        _uiState.update { it.copy(importError = null) }
+    }
 
     fun refreshNotesList() {
         viewModelScope.launch {
@@ -224,11 +249,244 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(searchQuery = query) }
     }
 
+    fun importDocument(uri: Uri, intoCurrentNote: Boolean) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isImporting = true, importError = null) }
+            val existingId = if (intoCurrentNote) _uiState.value.activeNoteId else null
+            val targetNoteId = existingId ?: UUID.randomUUID().toString()
+            val now = System.currentTimeMillis()
+
+            when (val result = importer.importFromUri(targetNoteId, uri)) {
+                is ImportedDocumentResult.Pdf -> {
+                    if (existingId != null) {
+                        val oldFile = _uiState.value.activeAttachmentFileName
+                        if (oldFile != null && oldFile != result.storedFileName) importer.deleteFile(oldFile)
+                        _uiState.update { state ->
+                            state.copy(
+                                activeTitle = state.activeTitle.ifBlank { result.displayName },
+                                activeAttachmentType = AttachmentType.PDF,
+                                activeAttachmentFileName = result.storedFileName,
+                                activeAttachmentPageCount = result.pageCount,
+                                activePageIndex = 0,
+                                activePageColor = PageColor.WHITE,
+                                activePageTemplate = PageTemplate.PLAIN,
+                                editorMode = EditorMode.DRAW,
+                                isImporting = false,
+                                strokes = pageStrokesMap[0].orEmpty(),
+                                activeUpdatedAt = now
+                            )
+                        }
+                    } else {
+                        isNewUnsavedNote = false
+                        pageStrokesMap.clear()
+                        pageHistories.clear()
+                        ensurePageHistory(0, emptyList())
+                        _uiState.update {
+                            it.copy(
+                                activeNoteId = targetNoteId,
+                                activeTitle = result.displayName,
+                                activeBodyText = "",
+                                activePageTemplate = PageTemplate.PLAIN,
+                                activePageColor = PageColor.WHITE,
+                                activeChecklist = emptyList(),
+                                activeAttachmentType = AttachmentType.PDF,
+                                activeAttachmentFileName = result.storedFileName,
+                                activeAttachmentPageCount = result.pageCount,
+                                activePageIndex = 0,
+                                activePageBitmap = null,
+                                activeIsPinned = false,
+                                activeCreatedAt = now,
+                                activeUpdatedAt = now,
+                                editorMode = EditorMode.DRAW,
+                                isImporting = false,
+                                strokes = emptyList(),
+                                canUndo = false,
+                                canRedo = false,
+                                activeTool = DrawingTool.PEN,
+                                isPenPopoverVisible = false,
+                                isReadOnly = false,
+                                isCanvasLocked = false,
+                                isFullscreen = false,
+                                lassoPath = emptyList(),
+                                selectedStrokeIndices = emptySet()
+                            )
+                        }
+                    }
+                    syncUndoRedoFlags()
+                    loadActivePageBitmap(result.storedFileName, AttachmentType.PDF, 0)
+                    persistActiveNoteNow()
+                }
+
+                is ImportedDocumentResult.ImageDoc -> {
+                    if (existingId != null) {
+                        val oldFile = _uiState.value.activeAttachmentFileName
+                        if (oldFile != null && oldFile != result.storedFileName) importer.deleteFile(oldFile)
+                        _uiState.update { state ->
+                            state.copy(
+                                activeTitle = state.activeTitle.ifBlank { result.displayName },
+                                activeAttachmentType = AttachmentType.IMAGE,
+                                activeAttachmentFileName = result.storedFileName,
+                                activeAttachmentPageCount = 1,
+                                activePageIndex = 0,
+                                activePageColor = PageColor.WHITE,
+                                activePageTemplate = PageTemplate.PLAIN,
+                                editorMode = EditorMode.DRAW,
+                                isImporting = false,
+                                activeUpdatedAt = now
+                            )
+                        }
+                    } else {
+                        isNewUnsavedNote = false
+                        pageStrokesMap.clear()
+                        pageHistories.clear()
+                        ensurePageHistory(0, emptyList())
+                        _uiState.update {
+                            it.copy(
+                                activeNoteId = targetNoteId,
+                                activeTitle = result.displayName,
+                                activeBodyText = "",
+                                activePageTemplate = PageTemplate.PLAIN,
+                                activePageColor = PageColor.WHITE,
+                                activeChecklist = emptyList(),
+                                activeAttachmentType = AttachmentType.IMAGE,
+                                activeAttachmentFileName = result.storedFileName,
+                                activeAttachmentPageCount = 1,
+                                activePageIndex = 0,
+                                activePageBitmap = null,
+                                activeIsPinned = false,
+                                activeCreatedAt = now,
+                                activeUpdatedAt = now,
+                                editorMode = EditorMode.DRAW,
+                                isImporting = false,
+                                strokes = emptyList(),
+                                canUndo = false,
+                                canRedo = false,
+                                activeTool = DrawingTool.PEN,
+                                isPenPopoverVisible = false,
+                                isReadOnly = false,
+                                isCanvasLocked = false,
+                                isFullscreen = false,
+                                lassoPath = emptyList(),
+                                selectedStrokeIndices = emptySet()
+                            )
+                        }
+                    }
+                    syncUndoRedoFlags()
+                    loadActivePageBitmap(result.storedFileName, AttachmentType.IMAGE, 0)
+                    persistActiveNoteNow()
+                }
+
+                is ImportedDocumentResult.TextDoc -> {
+                    if (existingId != null) {
+                        _uiState.update { state ->
+                            val combined = if (state.activeBodyText.isBlank()) {
+                                result.text
+                            } else {
+                                "${state.activeBodyText.trimEnd()}\n\n${result.text}"
+                            }
+                            state.copy(
+                                activeTitle = state.activeTitle.ifBlank { result.displayName },
+                                activeBodyText = combined,
+                                editorMode = EditorMode.TEXT,
+                                isImporting = false,
+                                activeUpdatedAt = now
+                            )
+                        }
+                    } else {
+                        isNewUnsavedNote = false
+                        pageStrokesMap.clear()
+                        pageHistories.clear()
+                        ensurePageHistory(0, emptyList())
+                        _uiState.update {
+                            it.copy(
+                                activeNoteId = targetNoteId,
+                                activeTitle = result.displayName,
+                                activeBodyText = result.text,
+                                activePageTemplate = PageTemplate.LINED,
+                                activePageColor = PageColor.WHITE,
+                                activeChecklist = emptyList(),
+                                activeAttachmentType = AttachmentType.NONE,
+                                activeAttachmentFileName = null,
+                                activeAttachmentPageCount = 0,
+                                activePageIndex = 0,
+                                activePageBitmap = null,
+                                activeIsPinned = false,
+                                activeCreatedAt = now,
+                                activeUpdatedAt = now,
+                                editorMode = EditorMode.TEXT,
+                                isImporting = false,
+                                strokes = emptyList(),
+                                canUndo = false,
+                                canRedo = false,
+                                isPenPopoverVisible = false,
+                                isReadOnly = false,
+                                isCanvasLocked = false,
+                                isFullscreen = false,
+                                lassoPath = emptyList(),
+                                selectedStrokeIndices = emptySet()
+                            )
+                        }
+                    }
+                    persistActiveNoteNow()
+                }
+
+                is ImportedDocumentResult.Failure -> {
+                    _uiState.update { it.copy(isImporting = false, importError = result.reason) }
+                }
+            }
+        }
+    }
+
+    fun goToPage(newIndex: Int) {
+        val state = _uiState.value
+        if (state.activeAttachmentType != AttachmentType.PDF) return
+        val clamped = newIndex.coerceIn(0, (state.activeAttachmentPageCount - 1).coerceAtLeast(0))
+        if (clamped == state.activePageIndex) return
+
+        // Persist current page strokes in memory before switching
+        pageStrokesMap[state.activePageIndex] = state.strokes
+        val targetStrokes = pageStrokesMap[clamped].orEmpty()
+        ensurePageHistory(clamped, targetStrokes)
+
+        _uiState.update {
+            it.copy(
+                activePageIndex = clamped,
+                strokes = targetStrokes,
+                selectedStrokeIndices = emptySet(),
+                lassoPath = emptyList(),
+                isPenPopoverVisible = false
+            )
+        }
+        syncUndoRedoFlags()
+        loadActivePageBitmap(state.activeAttachmentFileName, state.activeAttachmentType, clamped)
+    }
+
+    private fun loadActivePageBitmap(fileName: String?, type: AttachmentType, pageIndex: Int) {
+        if (fileName == null || type == AttachmentType.NONE) {
+            _uiState.update { it.copy(activePageBitmap = null) }
+            return
+        }
+        viewModelScope.launch {
+            val bmp = when (type) {
+                AttachmentType.PDF -> importer.renderPdfPage(fileName, pageIndex)
+                AttachmentType.IMAGE -> importer.loadImageBitmap(fileName)
+                AttachmentType.NONE -> null
+            }
+            // Only apply if user is still viewing the same file & page
+            val curr = _uiState.value
+            if (curr.activeAttachmentFileName == fileName && curr.activePageIndex == pageIndex) {
+                _uiState.update { it.copy(activePageBitmap = bmp) }
+            }
+        }
+    }
+
     fun createNewNote(initialMode: EditorMode = EditorMode.DRAW) {
         val now = System.currentTimeMillis()
         val draft = NoteDocument(createdAt = now, updatedAt = now)
         isNewUnsavedNote = true
-        resetHistory(emptyList())
+        pageStrokesMap.clear()
+        pageHistories.clear()
+        ensurePageHistory(0, emptyList())
         val initialChecklist = if (initialMode == EditorMode.CHECKLIST) {
             listOf(ChecklistItem())
         } else {
@@ -242,6 +500,11 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                 activePageTemplate = PageTemplate.PLAIN,
                 activePageColor = PageColor.WHITE,
                 activeChecklist = initialChecklist,
+                activeAttachmentType = AttachmentType.NONE,
+                activeAttachmentFileName = null,
+                activeAttachmentPageCount = 0,
+                activePageIndex = 0,
+                activePageBitmap = null,
                 activeIsPinned = false,
                 activeCreatedAt = now,
                 activeUpdatedAt = now,
@@ -266,9 +529,15 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val doc = repository.loadNote(noteId) ?: return@launch
             isNewUnsavedNote = false
-            resetHistory(doc.strokes)
+            pageStrokesMap.clear()
+            pageStrokesMap.putAll(doc.pageStrokes)
+            pageHistories.clear()
+            val page0Strokes = pageStrokesMap[0].orEmpty()
+            ensurePageHistory(0, page0Strokes)
+
             val initialMode = when {
-                doc.strokes.isNotEmpty() -> EditorMode.DRAW
+                doc.attachmentType != AttachmentType.NONE -> EditorMode.DRAW
+                page0Strokes.isNotEmpty() -> EditorMode.DRAW
                 doc.checklist.isNotEmpty() -> EditorMode.CHECKLIST
                 doc.bodyText.isNotBlank() -> EditorMode.TEXT
                 else -> EditorMode.DRAW
@@ -281,12 +550,17 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                     activePageTemplate = doc.pageTemplate,
                     activePageColor = doc.pageColor,
                     activeChecklist = doc.checklist,
+                    activeAttachmentType = doc.attachmentType,
+                    activeAttachmentFileName = doc.attachmentFileName,
+                    activeAttachmentPageCount = doc.attachmentPageCount,
+                    activePageIndex = 0,
+                    activePageBitmap = null,
                     activeIsPinned = doc.isPinned,
                     activeCreatedAt = doc.createdAt,
                     activeUpdatedAt = doc.updatedAt,
                     editorMode = initialMode,
                     isSaving = false,
-                    strokes = doc.strokes,
+                    strokes = page0Strokes,
                     canUndo = false,
                     canRedo = false,
                     activeTool = DrawingTool.PEN,
@@ -299,6 +573,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             refreshBrush()
+            loadActivePageBitmap(doc.attachmentFileName, doc.attachmentType, 0)
         }
     }
 
@@ -314,6 +589,10 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                 activeNoteId = null,
                 strokes = emptyList(),
                 activeChecklist = emptyList(),
+                activePageBitmap = null,
+                activeAttachmentType = AttachmentType.NONE,
+                activeAttachmentFileName = null,
+                activeAttachmentPageCount = 0,
                 isSaving = false,
                 isPenPopoverVisible = false,
                 lassoPath = emptyList(),
@@ -339,6 +618,9 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                 activeNoteId = null,
                 strokes = emptyList(),
                 activeChecklist = emptyList(),
+                activePageBitmap = null,
+                activeAttachmentType = AttachmentType.NONE,
+                activeAttachmentFileName = null,
                 isSaving = false,
                 isPenPopoverVisible = false
             )
@@ -460,11 +742,11 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectColor(color: Color) {
+        if (_uiState.value.hasSelection) {
+            recolorSelectedStrokes(color)
+            return
+        }
         _uiState.update { state ->
-            if (state.hasSelection) {
-                // If user has lasso-selected strokes, apply color directly!
-                return@update state
-            }
             if (state.activeTool == DrawingTool.HIGHLIGHTER) {
                 state.copy(highlighterColor = color)
             } else {
@@ -477,11 +759,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
-        if (_uiState.value.hasSelection) {
-            recolorSelectedStrokes(color)
-        } else {
-            refreshBrush()
-        }
+        refreshBrush()
     }
 
     fun selectQuickColor(color: Color) {
@@ -594,7 +872,6 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         scheduleDebouncedSave()
     }
 
-    // Checklist actions
     fun addChecklistItem() {
         _uiState.update {
             it.copy(
@@ -639,43 +916,47 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         persistActiveNoteNow()
     }
 
-    // Stroke authoring & history
     fun onStrokesFinished(finishedStrokes: List<Stroke>) {
         if (finishedStrokes.isEmpty()) return
-        val current = history.getOrElse(historyIndex) { emptyList() }
+        val hist = ensurePageHistory(_uiState.value.activePageIndex, _uiState.value.strokes)
+        val current = hist.snapshots.getOrElse(hist.index) { emptyList() }
         commitStrokes(current + finishedStrokes)
         persistActiveNoteNow()
     }
 
     fun undo() {
-        if (historyIndex <= 0) return
-        historyIndex--
-        val snapshot = history[historyIndex]
+        val pageIdx = _uiState.value.activePageIndex
+        val hist = pageHistories[pageIdx] ?: return
+        if (hist.index <= 0) return
+        hist.index--
+        val snapshot = hist.snapshots[hist.index]
+        pageStrokesMap[pageIdx] = snapshot
         _uiState.update {
             it.copy(
                 strokes = snapshot,
                 selectedStrokeIndices = emptySet(),
-                activeUpdatedAt = System.currentTimeMillis(),
-                canUndo = historyIndex > 0,
-                canRedo = historyIndex < history.size - 1
+                activeUpdatedAt = System.currentTimeMillis()
             )
         }
+        syncUndoRedoFlags()
         persistActiveNoteNow()
     }
 
     fun redo() {
-        if (historyIndex >= history.size - 1) return
-        historyIndex++
-        val snapshot = history[historyIndex]
+        val pageIdx = _uiState.value.activePageIndex
+        val hist = pageHistories[pageIdx] ?: return
+        if (hist.index >= hist.snapshots.size - 1) return
+        hist.index++
+        val snapshot = hist.snapshots[hist.index]
+        pageStrokesMap[pageIdx] = snapshot
         _uiState.update {
             it.copy(
                 strokes = snapshot,
                 selectedStrokeIndices = emptySet(),
-                activeUpdatedAt = System.currentTimeMillis(),
-                canUndo = historyIndex > 0,
-                canRedo = historyIndex < history.size - 1
+                activeUpdatedAt = System.currentTimeMillis()
             )
         }
+        syncUndoRedoFlags()
         persistActiveNoteNow()
     }
 
@@ -686,7 +967,6 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         persistActiveNoteNow()
     }
 
-    // Geometry-based eraser
     fun startErase() {
         previousErasePoint = null
     }
@@ -702,7 +982,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         previousErasePoint = currentPt
         if (prev == null) return
 
-        val currentStrokes = history.getOrElse(historyIndex) { emptyList() }
+        val currentStrokes = _uiState.value.strokes
         if (currentStrokes.isEmpty()) return
 
         val segment = MutableSegment(prev, currentPt)
@@ -717,7 +997,6 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Lasso selection
     fun startLasso(point: Offset) {
         _uiState.update { it.copy(lassoPath = listOf(point), selectedStrokeIndices = emptySet()) }
     }
@@ -759,9 +1038,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         if (state.selectedStrokeIndices.isEmpty()) return
         val updated = state.strokes.mapIndexed { idx, stroke ->
             if (idx in state.selectedStrokeIndices) {
-                val alpha = stroke.brush.colorLong.let {
-                    if (stroke.brush.family == StockBrushes.highlighter()) 0.35f else 1f
-                }
+                val alpha = if (stroke.brush.family == StockBrushes.highlighter()) 0.35f else 1f
                 stroke.copy(brush = stroke.brush.copyWithComposeColor(newColor.copy(alpha = alpha)))
             } else {
                 stroke
@@ -791,35 +1068,48 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         return inside
     }
 
-    private fun resetHistory(initialStrokes: List<Stroke>) {
-        history.clear()
-        history.add(initialStrokes)
-        historyIndex = 0
+    private fun ensurePageHistory(pageIdx: Int, initial: List<Stroke>): PageHistory {
+        return pageHistories.getOrPut(pageIdx) {
+            PageHistory(mutableListOf(initial), 0)
+        }
+    }
+
+    private fun syncUndoRedoFlags() {
+        val hist = pageHistories[_uiState.value.activePageIndex]
+        _uiState.update {
+            it.copy(
+                canUndo = hist != null && hist.index > 0,
+                canRedo = hist != null && hist.index < hist.snapshots.size - 1
+            )
+        }
     }
 
     private fun commitStrokes(newStrokes: List<Stroke>) {
-        if (historyIndex < history.size - 1) {
-            history.subList(historyIndex + 1, history.size).clear()
+        val pageIdx = _uiState.value.activePageIndex
+        val hist = ensurePageHistory(pageIdx, _uiState.value.strokes)
+        if (hist.index < hist.snapshots.size - 1) {
+            hist.snapshots.subList(hist.index + 1, hist.snapshots.size).clear()
         }
-        history.add(newStrokes)
-        historyIndex++
-        while (history.size > MAX_HISTORY_SIZE) {
-            history.removeAt(0)
-            historyIndex--
+        hist.snapshots.add(newStrokes)
+        hist.index++
+        while (hist.snapshots.size > MAX_HISTORY_SIZE) {
+            hist.snapshots.removeAt(0)
+            hist.index--
         }
+        pageStrokesMap[pageIdx] = newStrokes
         _uiState.update {
             it.copy(
                 strokes = newStrokes,
-                activeUpdatedAt = System.currentTimeMillis(),
-                canUndo = historyIndex > 0,
-                canRedo = historyIndex < history.size - 1
+                activeUpdatedAt = System.currentTimeMillis()
             )
         }
+        syncUndoRedoFlags()
     }
 
     private fun currentDocumentSnapshot(): NoteDocument? {
         val state = _uiState.value
         val id = state.activeNoteId ?: return null
+        pageStrokesMap[state.activePageIndex] = state.strokes
         return NoteDocument(
             id = id,
             title = state.activeTitle,
@@ -827,10 +1117,13 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
             pageTemplate = state.activePageTemplate,
             pageColor = state.activePageColor,
             checklist = state.activeChecklist,
+            attachmentType = state.activeAttachmentType,
+            attachmentFileName = state.activeAttachmentFileName,
+            attachmentPageCount = state.activeAttachmentPageCount,
             isPinned = state.activeIsPinned,
             createdAt = state.activeCreatedAt,
             updatedAt = state.activeUpdatedAt,
-            strokes = state.strokes
+            pageStrokes = pageStrokesMap.toMap()
         )
     }
 

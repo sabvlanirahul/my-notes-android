@@ -1,7 +1,9 @@
 package com.mynotes.app.ui
 
+import android.graphics.Bitmap
 import android.graphics.Matrix
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -13,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -22,10 +25,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke as DrawStroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.withSaveLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.withSave
 import androidx.ink.authoring.compose.InProgressStrokes
@@ -39,6 +44,7 @@ import com.mynotes.app.data.PageTemplate
 /**
  * Flicker-free Jetpack Ink drawing surface supporting:
  * - Paper templates & dark paper tints
+ * - Optional PDF page / imported image background layer for direct annotation
  * - Low-latency wet/dry rendering with Multiply highlighters
  * - Geometry-based stroke eraser
  * - Freehand lasso selection loop & dashed selection bounding boxes
@@ -62,6 +68,7 @@ fun DrawingSurface(
     onLassoExtend: (Offset) -> Unit,
     onLassoFinish: () -> Unit,
     onCanvasTapWhenPopoverOpen: (() -> Unit)? = null,
+    backgroundBitmap: Bitmap? = null,
     pageTemplate: PageTemplate = PageTemplate.PLAIN,
     pageColor: PageColor = PageColor.WHITE,
     modifier: Modifier = Modifier
@@ -102,10 +109,22 @@ fun DrawingSurface(
     Box(modifier = modifier.fillMaxSize()) {
         // Layer 0: Paper template & page tint
         PaperBackground(
-            template = pageTemplate,
+            template = if (backgroundBitmap != null) PageTemplate.PLAIN else pageTemplate,
             pageColor = pageColor,
             modifier = Modifier.fillMaxSize()
         )
+
+        // Layer 0.5: Imported PDF page or image background
+        if (backgroundBitmap != null && !backgroundBitmap.isRecycled) {
+            val imageBitmap = remember(backgroundBitmap) { backgroundBitmap.asImageBitmap() }
+            Image(
+                bitmap = imageBitmap,
+                contentDescription = "Document page",
+                contentScale = ContentScale.Fit,
+                alignment = Alignment.TopCenter,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
 
         // Layer 1: Dry ink
         Canvas(modifier = Modifier.fillMaxSize()) {

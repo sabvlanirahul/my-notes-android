@@ -9,6 +9,74 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 
 object NoteIcons {
+    val ImportFile: ImageVector by lazy {
+        strokeIcon("ImportFile") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(12f, 3f)
+                verticalLineTo(14f)
+                moveTo(8f, 10f)
+                lineTo(12f, 14f)
+                lineTo(16f, 10f)
+                moveTo(4f, 16f)
+                verticalLineTo(19f)
+                curveTo(4f, 20.1f, 4.9f, 21f, 6f, 21f)
+                horizontalLineTo(18f)
+                curveTo(19.1f, 21f, 20f, 20.1f, 20f, 19f)
+                verticalLineTo(16f)
+            }
+        }
+    }
+
+    val ImageIcon: ImageVector by lazy {
+        strokeIcon("ImageIcon") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(5f, 4f)
+                horizontalLineTo(19f)
+                curveTo(20.1f, 4f, 21f, 4.9f, 21f, 6f)
+                verticalLineTo(18f)
+                curveTo(21f, 19.1f, 20.1f, 20f, 19f, 20f)
+                horizontalLineTo(5f)
+                curveTo(3.9f, 20f, 3f, 19.1f, 3f, 18f)
+                verticalLineTo(6f)
+                curveTo(3f, 4.9f, 3.9f, 4f, 5f, 4f)
+                close()
+                moveTo(21f, 15.5f)
+                lineTo(16.2f, 11f)
+                lineTo(6.5f, 20f)
+            }
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(8.5f, 9f)
+                arcToRelative(1.4f, 1.4f, 0f, true, true, 0.01f, 0f)
+                close()
+            }
+        }
+    }
+
+    val Next: ImageVector by lazy {
+        strokeIcon("Next") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2.1f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(9f, 18f)
+                lineTo(15f, 12f)
+                lineTo(9f, 6f)
+            }
+        }
+    }
+
     val ColorPen: ImageVector by lazy {
         strokeIcon("ColorPen") {
             path(

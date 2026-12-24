@@ -3,10 +3,11 @@ package com.mynotes.app
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -40,6 +41,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -105,28 +107,103 @@ class MainActivity : ComponentActivity() {
 fun MyNotesApp(viewModel: NotesViewModel) {
     val uiState by viewModel.uiState.collectAsState()
     val currentBrush by viewModel.currentBrush.collectAsState()
+    var importIntoCurrent by remember { mutableStateOf(false) }
 
-    if (uiState.isInEditor) {
-        BackHandler {
-            if (uiState.isPenPopoverVisible) {
-                viewModel.setPenPopoverVisible(false)
-            } else {
-                viewModel.closeEditorAndSave()
+    val pdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) viewModel.importDocument(uri, intoCurrentNote = importIntoCurrent)
+    }
+    val imageLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) viewModel.importDocument(uri, intoCurrentNote = importIntoCurrent)
+    }
+    val documentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) viewModel.importDocument(uri, intoCurrentNote = importIntoCurrent)
+    }
+
+    val launchPdf: (Boolean) -> Unit = { intoCurrent ->
+        importIntoCurrent = intoCurrent
+        pdfLauncher.launch(arrayOf("application/pdf"))
+    }
+    val launchImage: (Boolean) -> Unit = { intoCurrent ->
+        importIntoCurrent = intoCurrent
+        imageLauncher.launch(arrayOf("image/*"))
+    }
+    val launchDoc: (Boolean) -> Unit = { intoCurrent ->
+        importIntoCurrent = intoCurrent
+        documentLauncher.launch(arrayOf("text/plain", "text/markdown", "text/csv", "text/*", "application/json", "*/*"))
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (uiState.isInEditor) {
+            BackHandler {
+                if (uiState.isPenPopoverVisible) {
+                    viewModel.setPenPopoverVisible(false)
+                } else {
+                    viewModel.closeEditorAndSave()
+                }
+            }
+            NoteEditorScreen(
+                uiState = uiState,
+                currentBrush = currentBrush,
+                viewModel = viewModel,
+                onImportPdf = { launchPdf(true) },
+                onImportImage = { launchImage(true) },
+                onImportDocument = { launchDoc(true) }
+            )
+        } else {
+            NotesListScreen(
+                uiState = uiState,
+                onSearchChange = { viewModel.updateSearchQuery(it) },
+                onCreateNote = { viewModel.createNewNote(it) },
+                onImportPdf = { launchPdf(false) },
+                onImportImage = { launchImage(false) },
+                onImportDocument = { launchDoc(false) },
+                onOpenNote = { viewModel.openNote(it) },
+                onTogglePin = { viewModel.togglePinById(it) },
+                onDeleteNote = { viewModel.deleteNoteById(it) }
+            )
+        }
+
+        if (uiState.isImporting) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x66000000)),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    shadowElevation = 8.dp
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 18.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.6.dp)
+                        Text("Importing document…", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
             }
         }
-        NoteEditorScreen(
-            uiState = uiState,
-            currentBrush = currentBrush,
-            viewModel = viewModel
-        )
-    } else {
-        NotesListScreen(
-            uiState = uiState,
-            onSearchChange = { viewModel.updateSearchQuery(it) },
-            onCreateNote = { viewModel.createNewNote(it) },
-            onOpenNote = { viewModel.openNote(it) },
-            onTogglePin = { viewModel.togglePinById(it) },
-            onDeleteNote = { viewModel.deleteNoteById(it) }
+    }
+
+    uiState.importError?.let { errorMsg ->
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissImportError() },
+            title = { Text("Import failed") },
+            text = { Text(errorMsg) },
+            confirmButton = {
+                TextButton(onClick = { viewModel.dismissImportError() }) {
+                    Text("OK")
+                }
+            }
         )
     }
 }
@@ -136,7 +213,10 @@ fun MyNotesApp(viewModel: NotesViewModel) {
 private fun NoteEditorScreen(
     uiState: NotesUiState,
     currentBrush: androidx.ink.brush.Brush,
-    viewModel: NotesViewModel
+    viewModel: NotesViewModel,
+    onImportPdf: () -> Unit,
+    onImportImage: () -> Unit,
+    onImportDocument: () -> Unit
 ) {
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showStyleSheet by remember { mutableStateOf(false) }
@@ -280,6 +360,31 @@ private fun NoteEditorScreen(
                                     showStyleSheet = true
                                 }
                             )
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text("Import PDF") },
+                                leadingIcon = { Icon(NoteIcons.ImportFile, null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showAddMenu = false
+                                    onImportPdf()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Import image") },
+                                leadingIcon = { Icon(NoteIcons.ImageIcon, null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showAddMenu = false
+                                    onImportImage()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Import text / Markdown / CSV") },
+                                leadingIcon = { Icon(NoteIcons.NoteDoc, null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showAddMenu = false
+                                    onImportDocument()
+                                }
+                            )
                         }
                     }
 
@@ -404,6 +509,7 @@ private fun NoteEditorScreen(
                             onCanvasTapWhenPopoverOpen = if (uiState.isPenPopoverVisible) {
                                 { viewModel.setPenPopoverVisible(false) }
                             } else null,
+                            backgroundBitmap = uiState.activePageBitmap,
                             pageTemplate = uiState.activePageTemplate,
                             pageColor = uiState.activePageColor,
                             modifier = Modifier.fillMaxSize()
@@ -540,6 +646,58 @@ private fun NoteEditorScreen(
                             }
                             TextButton(onClick = { viewModel.clearSelection() }) {
                                 Text("Done", color = Color.White)
+                            }
+                        }
+                    }
+                }
+
+                // Floating PDF Page Switcher Pill (<  1 / 5  >)
+                if (uiState.isMultiPagePdf && !uiState.hasSelection && uiState.editorMode == EditorMode.DRAW) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color(0xF0FFFFFF),
+                        shadowElevation = 6.dp,
+                        border = BorderStroke(1.dp, Color(0x1F000000)),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(bottom = 18.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            IconButton(
+                                onClick = { viewModel.goToPage(uiState.activePageIndex - 1) },
+                                enabled = uiState.activePageIndex > 0,
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    imageVector = NoteIcons.Back,
+                                    contentDescription = "Previous page",
+                                    tint = if (uiState.activePageIndex > 0) Color(0xFF1F2937) else Color(0xFFD1D5DB),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Text(
+                                text = "Page ${uiState.activePageIndex + 1} / ${uiState.activeAttachmentPageCount}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF1F2937),
+                                modifier = Modifier.padding(horizontal = 8.dp)
+                            )
+                            IconButton(
+                                onClick = { viewModel.goToPage(uiState.activePageIndex + 1) },
+                                enabled = uiState.activePageIndex < uiState.activeAttachmentPageCount - 1,
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    imageVector = NoteIcons.Next,
+                                    contentDescription = "Next page",
+                                    tint = if (uiState.activePageIndex < uiState.activeAttachmentPageCount - 1) Color(0xFF1F2937) else Color(0xFFD1D5DB),
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                         }
                     }

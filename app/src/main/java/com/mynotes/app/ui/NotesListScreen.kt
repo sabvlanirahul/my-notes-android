@@ -23,6 +23,8 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
@@ -46,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mynotes.app.data.AttachmentType
 import com.mynotes.app.data.EditorMode
 import com.mynotes.app.data.NoteSummary
 import com.mynotes.app.ui.icons.NoteIcons
@@ -59,11 +62,15 @@ fun NotesListScreen(
     uiState: NotesUiState,
     onSearchChange: (String) -> Unit,
     onCreateNote: (EditorMode) -> Unit,
+    onImportPdf: () -> Unit,
+    onImportImage: () -> Unit,
+    onImportDocument: () -> Unit,
     onOpenNote: (String) -> Unit,
     onTogglePin: (NoteSummary) -> Unit,
     onDeleteNote: (String) -> Unit
 ) {
     var isSearchVisible by remember { mutableStateOf(false) }
+    var showImportMenu by remember { mutableStateOf(false) }
     var noteToDelete by remember { mutableStateOf<NoteSummary?>(null) }
 
     val notes = uiState.filteredNotes
@@ -91,6 +98,44 @@ fun NotesListScreen(
                         titleContentColor = MaterialTheme.colorScheme.onSurface
                     ),
                     actions = {
+                        Box {
+                            IconButton(onClick = { showImportMenu = true }) {
+                                Icon(
+                                    imageVector = NoteIcons.ImportFile,
+                                    contentDescription = "Import document"
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showImportMenu,
+                                onDismissRequest = { showImportMenu = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Import PDF") },
+                                    leadingIcon = { Icon(NoteIcons.NoteDoc, null, modifier = Modifier.size(18.dp)) },
+                                    onClick = {
+                                        showImportMenu = false
+                                        onImportPdf()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Import image") },
+                                    leadingIcon = { Icon(NoteIcons.ImageIcon, null, modifier = Modifier.size(18.dp)) },
+                                    onClick = {
+                                        showImportMenu = false
+                                        onImportImage()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Import text / Markdown / CSV") },
+                                    leadingIcon = { Icon(NoteIcons.TextTool, null, modifier = Modifier.size(18.dp)) },
+                                    onClick = {
+                                        showImportMenu = false
+                                        onImportDocument()
+                                    }
+                                )
+                            }
+                        }
+
                         IconButton(
                             onClick = {
                                 if (isSearchVisible) {
@@ -141,7 +186,7 @@ fun NotesListScreen(
                     hasSearch = uiState.searchQuery.isNotBlank(),
                     onCreateDraw = { onCreateNote(EditorMode.DRAW) },
                     onCreateText = { onCreateNote(EditorMode.TEXT) },
-                    onCreateChecklist = { onCreateNote(EditorMode.CHECKLIST) }
+                    onImportPdf = onImportPdf
                 )
             } else {
                 LazyVerticalGrid(
@@ -291,11 +336,38 @@ private fun NoteCard(
                 )
             }
 
-            if (note.strokeCount > 0 || note.checklistTotal > 0) {
+            if (note.attachmentType != AttachmentType.NONE || note.strokeCount > 0 || note.checklistTotal > 0) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    if (note.attachmentType == AttachmentType.PDF) {
+                        Surface(shape = RoundedCornerShape(50), color = chipBg) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(NoteIcons.NoteDoc, null, tint = chipFg, modifier = Modifier.size(11.dp))
+                                Text(
+                                    text = if (note.attachmentPageCount > 1) "PDF · ${note.attachmentPageCount}p" else "PDF",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = chipFg
+                                )
+                            }
+                        }
+                    } else if (note.attachmentType == AttachmentType.IMAGE) {
+                        Surface(shape = RoundedCornerShape(50), color = chipBg) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(NoteIcons.ImageIcon, null, tint = chipFg, modifier = Modifier.size(11.dp))
+                                Text("Image", style = MaterialTheme.typography.labelSmall, color = chipFg)
+                            }
+                        }
+                    }
                     if (note.strokeCount > 0) {
                         Surface(shape = RoundedCornerShape(50), color = chipBg) {
                             Row(
@@ -304,11 +376,7 @@ private fun NoteCard(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(NoteIcons.Pen, null, tint = chipFg, modifier = Modifier.size(11.dp))
-                                Text(
-                                    text = "${note.strokeCount}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = chipFg
-                                )
+                                Text("${note.strokeCount}", style = MaterialTheme.typography.labelSmall, color = chipFg)
                             }
                         }
                     }
@@ -320,11 +388,7 @@ private fun NoteCard(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(NoteIcons.Checklist, null, tint = chipFg, modifier = Modifier.size(11.dp))
-                                Text(
-                                    text = "${note.checklistDone}/${note.checklistTotal}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = chipFg
-                                )
+                                Text("${note.checklistDone}/${note.checklistTotal}", style = MaterialTheme.typography.labelSmall, color = chipFg)
                             }
                         }
                     }
@@ -361,7 +425,7 @@ private fun EmptyNotesState(
     hasSearch: Boolean,
     onCreateDraw: () -> Unit,
     onCreateText: () -> Unit,
-    onCreateChecklist: () -> Unit
+    onImportPdf: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -395,7 +459,7 @@ private fun EmptyNotesState(
             text = if (hasSearch) {
                 "Try searching for a different word."
             } else {
-                "Start a sketch with Jetpack Ink, a typed note, or a checklist."
+                "Start a sketch, typed note, or import a PDF or document."
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -405,7 +469,7 @@ private fun EmptyNotesState(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 QuickChip("Sketch", NoteIcons.Pen, true, onCreateDraw)
                 QuickChip("Text", NoteIcons.TextTool, false, onCreateText)
-                QuickChip("List", NoteIcons.Checklist, false, onCreateChecklist)
+                QuickChip("PDF", NoteIcons.ImportFile, false, onImportPdf)
             }
         }
     }

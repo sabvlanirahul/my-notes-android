@@ -10,6 +10,12 @@ enum class EditorMode {
     CHECKLIST
 }
 
+enum class AttachmentType {
+    NONE,
+    PDF,
+    IMAGE
+}
+
 enum class PageTemplate(val label: String) {
     PLAIN("Plain"),
     LINED("Lined"),
@@ -47,6 +53,8 @@ data class NoteSummary(
     val checklistDone: Int = 0,
     val pageTemplate: PageTemplate = PageTemplate.PLAIN,
     val pageColor: PageColor = PageColor.WHITE,
+    val attachmentType: AttachmentType = AttachmentType.NONE,
+    val attachmentPageCount: Int = 0,
     val isPinned: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
@@ -56,14 +64,13 @@ data class NoteSummary(
             val firstLine = bodyText.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
             when {
                 !firstLine.isNullOrEmpty() -> firstLine.take(48)
+                attachmentType == AttachmentType.PDF -> "PDF document"
+                attachmentType == AttachmentType.IMAGE -> "Image note"
                 checklistTotal > 0 -> "Checklist"
                 strokeCount > 0 -> "Handwritten note"
                 else -> "Untitled note"
             }
         }
-
-    val isEffectivelyEmpty: Boolean
-        get() = title.isBlank() && bodyText.isBlank() && strokeCount == 0 && checklistTotal == 0
 }
 
 data class NoteDocument(
@@ -73,28 +80,20 @@ data class NoteDocument(
     val pageTemplate: PageTemplate = PageTemplate.PLAIN,
     val pageColor: PageColor = PageColor.WHITE,
     val checklist: List<ChecklistItem> = emptyList(),
+    val attachmentType: AttachmentType = AttachmentType.NONE,
+    val attachmentFileName: String? = null,
+    val attachmentPageCount: Int = 0,
     val isPinned: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
-    val strokes: List<Stroke> = emptyList()
+    val pageStrokes: Map<Int, List<Stroke>> = emptyMap()
 ) {
+    val totalStrokeCount: Int get() = pageStrokes.values.sumOf { it.size }
+
     val isEffectivelyEmpty: Boolean
         get() = title.isBlank() &&
             bodyText.isBlank() &&
-            strokes.isEmpty() &&
+            attachmentType == AttachmentType.NONE &&
+            totalStrokeCount == 0 &&
             checklist.all { it.text.isBlank() }
-
-    fun toSummary(): NoteSummary = NoteSummary(
-        id = id,
-        title = title,
-        bodyText = bodyText,
-        strokeCount = strokes.size,
-        checklistTotal = checklist.size,
-        checklistDone = checklist.count { it.isDone },
-        pageTemplate = pageTemplate,
-        pageColor = pageColor,
-        isPinned = isPinned,
-        createdAt = createdAt,
-        updatedAt = updatedAt
-    )
 }
