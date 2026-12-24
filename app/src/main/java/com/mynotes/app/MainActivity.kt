@@ -487,7 +487,7 @@ private fun NoteEditorScreen(
                 }
 
                 // Floating Pen Settings Popover — exact top-left position under the Pen icon!
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = uiState.isPenPopoverVisible,
                     enter = fadeIn() + scaleIn(transformOrigin = TransformOrigin(0.18f, 0f)),
                     exit = fadeOut() + scaleOut(transformOrigin = TransformOrigin(0.18f, 0f)),
