@@ -1373,6 +1373,84 @@ object NoteBrushes {
         return Stroke(brush = stroke.brush, inputs = dst)
     }
 
+    /**
+     * Scales a brush's size for the current zoom level so wet ink rendered on an
+     * IDENTITY InProgressStrokes layer matches zoomed dry ink thickness and size-relative
+     * tapers/speeds 1:1 while preserving 0f < epsilon <= size.
+     */
+    fun scaleBrushForZoom(brush: Brush, zoom: Float): Brush {
+        val safeZoom = zoom.coerceIn(0.25f, 5f)
+        if (abs(safeZoom - 1f) < 0.001f) return brush
+        val scaledSize = (brush.size * safeZoom).coerceAtLeast(0.05f)
+        val scaledEps = (scaledSize * 0.02f).coerceIn(0.01f, 0.2f).coerceAtMost(scaledSize)
+        return brush.copy(size = scaledSize, epsilon = scaledEps)
+    }
+
+    /** Computes the vertical center of a stroke directly from its raw input points. */
+    fun strokeCenterY(stroke: Stroke): Float {
+        val src = stroke.inputs
+        if (src.size == 0) {
+            val box = stroke.shape.computeBoundingBox()
+            return if (box != null) (box.yMin + box.yMax) * 0.5f else 0f
+        }
+        val scratch = StrokeInput()
+        var minY = Float.POSITIVE_INFINITY
+        var maxY = Float.NEGATIVE_INFINITY
+        for (i in 0 until src.size) {
+            src.populate(i, scratch)
+            if (scratch.y < minY) minY = scratch.y
+            if (scratch.y > maxY) maxY = scratch.y
+        }
+        return if (minY.isFinite() && maxY.isFinite()) (minY + maxY) * 0.5f else 0f
+    }
+
+    /**
+     * Converts a finished stroke captured in raw screen pixels (IDENTITY InProgressStrokes)
+     * into page-local coordinates using explicit scalar inverse math:
+     *   pageX = (screenX - panX) / zoom
+     *   pageY = (screenY - panY) / zoom - pageTopDocY
+     * Also restores the brush size from screen space back into page space.
+     */
+    fun transformScreenStrokeToPage(
+        stroke: Stroke,
+        zoom: Float,
+        panX: Float,
+        panY: Float,
+        pageTopDocY: Float = 0f
+    ): Stroke? {
+        val src = stroke.inputs
+        if (src.size == 0) return null
+        val safeZoom = zoom.coerceIn(0.25f, 5f)
+        val isIdentity = abs(safeZoom - 1f) < 0.001f &&
+            abs(panX) < 0.001f &&
+            abs(panY) < 0.001f &&
+            abs(pageTopDocY) < 0.001f
+        if (isIdentity) return stroke
+
+        val scratch = StrokeInput()
+        val dst = MutableStrokeInputBatch()
+        for (i in 0 until src.size) {
+            src.populate(i, scratch)
+            dst.add(
+                type = scratch.toolType,
+                x = (scratch.x - panX) / safeZoom,
+                y = (scratch.y - panY) / safeZoom - pageTopDocY,
+                elapsedTimeMillis = scratch.elapsedTimeMillis,
+                pressure = scratch.pressure,
+                tiltRadians = scratch.tiltRadians,
+                orientationRadians = scratch.orientationRadians
+            )
+        }
+        val pageBrush = if (abs(safeZoom - 1f) < 0.001f) {
+            stroke.brush
+        } else {
+            val pageSize = (stroke.brush.size / safeZoom).coerceAtLeast(0.05f)
+            val pageEps = (pageSize * 0.02f).coerceIn(0.01f, 0.2f).coerceAtMost(pageSize)
+            stroke.brush.copy(size = pageSize, epsilon = pageEps)
+        }
+        return Stroke(brush = pageBrush, inputs = dst)
+    }
+
     data class PenTestSpec(
         val pageIndex: Int,
         val yFraction: Float,

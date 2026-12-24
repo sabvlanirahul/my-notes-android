@@ -106,6 +106,7 @@ internal fun drawDryStroke(
         val paint = if (isDarkPaper) srcOverPaint else multiplyPaint
         canvas.withSaveLayer(bounds, paint) {
             nativeCanvas.withSave {
+                nativeCanvas.concat(pageToScreen)
                 renderer.draw(
                     canvas = this,
                     stroke = stroke,
@@ -115,6 +116,7 @@ internal fun drawDryStroke(
         }
     } else {
         nativeCanvas.withSave {
+            nativeCanvas.concat(pageToScreen)
             renderer.draw(
                 canvas = this,
                 stroke = stroke,
@@ -175,9 +177,10 @@ fun InfiniteCanvasSurface(
 
     val safeZoom = zoom.coerceIn(0.25f, 5f)
     val transform = PageTransform(zoom = safeZoom, pan = pan)
-    // Rebuilt when transform changes so InProgressStrokes always gets the exact inverse
-    val screenToPageMatrix = remember(safeZoom, pan.x, pan.y) {
-        transform.toComposeScreenToPage()
+    // Keep InProgressStrokes in 1:1 screen pixels and convert finished strokes with scalar math
+    val identityMatrix = remember { ComposeMatrix() }
+    val wetBrush = remember(currentBrush, safeZoom) {
+        NoteBrushes.scaleBrushForZoom(currentBrush, safeZoom)
     }
 
     // Synchronous wet-to-dry buffer prevents 1-frame blink on pen lift
@@ -188,6 +191,8 @@ fun InfiniteCanvasSurface(
             else pendingStrokes.removeAll { pending -> strokes.any { it === pending } }
         }
     }
+
+    var lastStrokeDownTransform by remember(noteId) { mutableStateOf<PageTransform?>(null) }
 
     val currentTransform by rememberUpdatedState(transform)
     val currentFingerDraw by rememberUpdatedState(fingerDrawingEnabled)
@@ -203,11 +208,25 @@ fun InfiniteCanvasSurface(
     val currentOnLassoFinish by rememberUpdatedState(onLassoFinish)
     val currentOnCanvasTapDismiss by rememberUpdatedState(onCanvasTapWhenPopoverOpen)
 
-    val stableNextBrush = remember { { currentOnGetNextBrush() } }
+    val stableNextBrush = remember {
+        { NoteBrushes.scaleBrushForZoom(currentOnGetNextBrush(), currentTransform.zoom) }
+    }
     val stableOnStrokesFinished = remember(noteId) {
-        { newStrokes: List<Stroke> ->
-            pendingStrokes.addAll(newStrokes)
-            currentOnStrokesFinished(newStrokes)
+        { screenStrokes: List<Stroke> ->
+            val tf = lastStrokeDownTransform ?: currentTransform
+            val pageStrokes = screenStrokes.mapNotNull { raw ->
+                NoteBrushes.transformScreenStrokeToPage(
+                    stroke = raw,
+                    zoom = tf.zoom,
+                    panX = tf.pan.x,
+                    panY = tf.pan.y,
+                    pageTopDocY = 0f
+                )
+            }
+            if (pageStrokes.isNotEmpty()) {
+                pendingStrokes.addAll(pageStrokes)
+                currentOnStrokesFinished(pageStrokes)
+            }
         }
     }
 
@@ -221,6 +240,7 @@ fun InfiniteCanvasSurface(
                 awaitPointerEventScope {
                     val velocityTracker = VelocityTracker()
                     var wasPenDown = false
+                    var prevPressedCount = 0
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
                         val now = SystemClock.uptimeMillis()
@@ -235,12 +255,17 @@ fun InfiniteCanvasSurface(
                         val stylusDown = event.changes.any {
                             it.pressed && (it.type == PointerType.Stylus || it.type == PointerType.Eraser)
                         }
+                        val justStartedStylus = stylusDown && !wasPenDown
                         if (stylusDown != wasPenDown) {
                             wasPenDown = stylusDown
                             currentOnPenWriting(stylusDown)
                         }
 
                         val pressed = event.changes.filter { it.pressed }
+                        val pressedCount = pressed.size
+                        val isFreshDown = prevPressedCount == 0 && pressedCount > 0
+                        prevPressedCount = pressedCount
+
                         if (pressed.isEmpty()) {
                             if (event.type == PointerEventType.Release && !currentFingerDraw) {
                                 val velocity = velocityTracker.calculateVelocity()
@@ -269,7 +294,17 @@ fun InfiniteCanvasSurface(
                             hasStylusEvent ||
                             (now - lastStylusActiveMs < PALM_REJECT_COOLDOWN_MS)
 
-                        if (isPalmActive && !stylusDown) {
+                        if (justStartedStylus || (isFreshDown && pressedCount == 1 && pressed.first().type == PointerType.Touch && currentFingerDraw && !isPalmActive)) {
+                            lastStrokeDownTransform = currentTransform
+                        }
+
+                        if (stylusDown) {
+                            // Never let a resting palm trigger pinch-zoom/pan while writing with stylus
+                            event.changes.filter { it.type == PointerType.Touch }.forEach { it.consume() }
+                            continue
+                        }
+
+                        if (isPalmActive) {
                             event.changes.filter { it.type == PointerType.Touch }.forEach { it.consume() }
                             continue
                         }
@@ -466,9 +501,10 @@ fun InfiniteCanvasSurface(
             }
             else -> {
                 InProgressStrokes(
-                    defaultBrush = currentBrush,
+                    modifier = Modifier.fillMaxSize(),
+                    defaultBrush = wetBrush,
                     nextBrush = stableNextBrush,
-                    pointerEventToWorldTransform = screenToPageMatrix,
+                    pointerEventToWorldTransform = identityMatrix,
                     textureBitmapStore = textureStore,
                     onStrokesFinished = stableOnStrokesFinished
                 )

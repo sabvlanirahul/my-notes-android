@@ -34,6 +34,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.toRect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Matrix as ComposeMatrix
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -153,8 +154,10 @@ fun SinglePagePdfViewer(
 
     val clampedPan = clampPan(pan, safeZoom, currentPage)
     val transform = PageTransform(zoom = safeZoom, pan = clampedPan)
-    val screenToPageMatrix = remember(safeZoom, clampedPan.x, clampedPan.y) {
-        transform.toComposeScreenToPage()
+    // Keep InProgressStrokes in 1:1 screen pixels and convert finished strokes with scalar math
+    val identityMatrix = remember { ComposeMatrix() }
+    val wetBrush = remember(currentBrush, safeZoom) {
+        NoteBrushes.scaleBrushForZoom(currentBrush, safeZoom)
     }
 
     val pendingByPage = remember(docId) { mutableStateListOf<Pair<Int, Stroke>>() }
@@ -165,6 +168,9 @@ fun SinglePagePdfViewer(
             }
         }
     }
+
+    var lastStrokeDownTransform by remember(docId) { mutableStateOf<PageTransform?>(null) }
+    var lastStrokeDownPage by remember(docId) { mutableStateOf<Int?>(null) }
 
     val currentZoom by rememberUpdatedState(safeZoom)
     val currentPan by rememberUpdatedState(clampedPan)
@@ -182,12 +188,26 @@ fun SinglePagePdfViewer(
     val currentOnLassoFinish by rememberUpdatedState(onLassoFinish)
     val currentOnCanvasTapDismiss by rememberUpdatedState(onCanvasTapWhenPopoverOpen)
 
-    val stableNextBrush = remember { { currentOnGetNextBrush() } }
+    val stableNextBrush = remember {
+        { NoteBrushes.scaleBrushForZoom(currentOnGetNextBrush(), currentZoom) }
+    }
     val stableOnStrokesFinished = remember(docId) {
-        { newStrokes: List<Stroke> ->
-            val pIdx = currentActivePage
-            newStrokes.forEach { pendingByPage.add(pIdx to it) }
-            currentOnStrokesFinishedOnPage(pIdx, newStrokes)
+        { screenStrokes: List<Stroke> ->
+            val pIdx = (lastStrokeDownPage ?: currentActivePage).coerceIn(0, safePageCount - 1)
+            val tf = lastStrokeDownTransform ?: PageTransform(currentZoom, currentPan)
+            val pageStrokes = screenStrokes.mapNotNull { raw ->
+                NoteBrushes.transformScreenStrokeToPage(
+                    stroke = raw,
+                    zoom = tf.zoom,
+                    panX = tf.pan.x,
+                    panY = tf.pan.y,
+                    pageTopDocY = 0f
+                )
+            }
+            if (pageStrokes.isNotEmpty()) {
+                pageStrokes.forEach { pendingByPage.add(pIdx to it) }
+                currentOnStrokesFinishedOnPage(pIdx, pageStrokes)
+            }
         }
     }
 
@@ -201,6 +221,7 @@ fun SinglePagePdfViewer(
             .pointerInput(docId) {
                 awaitPointerEventScope {
                     var wasPenDown = false
+                    var prevPressedCount = 0
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
                         val now = SystemClock.uptimeMillis()
@@ -211,19 +232,34 @@ fun SinglePagePdfViewer(
                         val stylusDown = event.changes.any {
                             it.pressed && (it.type == PointerType.Stylus || it.type == PointerType.Eraser)
                         }
+                        val justStartedStylus = stylusDown && !wasPenDown
                         if (stylusDown != wasPenDown) {
                             wasPenDown = stylusDown
                             currentOnPenWriting(stylusDown)
                         }
 
                         val pressed = event.changes.filter { it.pressed }
+                        val pressedCount = pressed.size
+                        val isFreshDown = prevPressedCount == 0 && pressedCount > 0
+                        prevPressedCount = pressedCount
+
                         if (pressed.isEmpty()) continue
 
                         val isPalmActive = stylusDown ||
                             hasStylusEvent ||
                             (now - lastStylusActiveMs < PALM_REJECT_COOLDOWN_MS)
 
-                        if (isPalmActive && !stylusDown) {
+                        if (justStartedStylus || (isFreshDown && pressedCount == 1 && pressed.first().type == PointerType.Touch && currentFingerDraw && !isPalmActive)) {
+                            lastStrokeDownTransform = PageTransform(currentZoom, currentPan)
+                            lastStrokeDownPage = currentActivePage
+                        }
+
+                        if (stylusDown) {
+                            event.changes.filter { it.type == PointerType.Touch }.forEach { it.consume() }
+                            continue
+                        }
+
+                        if (isPalmActive) {
                             event.changes.filter { it.type == PointerType.Touch }.forEach { it.consume() }
                             continue
                         }
@@ -271,13 +307,15 @@ fun SinglePagePdfViewer(
                 if (bmp != null && !bmp.isRecycled) pageBitmap = bmp
             }
             val ratio = pageAspectRatios.getOrElse(pageIdx) { 0.707f }.coerceIn(0.38f, 2.6f)
-            val savedStrokes = strokesForPage(pageIdx)
 
             Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.TopCenter
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
+                    val ver = strokeVersionToken
+                    if (ver < 0) return@Canvas
+                    val savedStrokes = strokesForPage(pageIdx)
                     val z = if (pageIdx == currentPage) transform.zoom else 1f
                     val p = if (pageIdx == currentPage) transform.pan else Offset.Zero
                     val pageW = size.width
@@ -454,9 +492,10 @@ fun SinglePagePdfViewer(
             else -> {
                 if (viewportSize.width > 0 && viewportSize.height > 0) {
                     InProgressStrokes(
-                        defaultBrush = currentBrush,
+                        modifier = Modifier.fillMaxSize(),
+                        defaultBrush = wetBrush,
                         nextBrush = stableNextBrush,
-                        pointerEventToWorldTransform = screenToPageMatrix,
+                        pointerEventToWorldTransform = identityMatrix,
                         textureBitmapStore = textureStore,
                         onStrokesFinished = stableOnStrokesFinished
                     )

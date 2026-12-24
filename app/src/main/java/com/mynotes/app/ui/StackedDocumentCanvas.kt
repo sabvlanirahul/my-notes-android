@@ -52,6 +52,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.toRect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Matrix as ComposeMatrix
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -234,8 +235,10 @@ fun StackedDocumentCanvas(
 
     val clampedPan = clampPan(pan, safeZoom)
     val docTransform = PageTransform(zoom = safeZoom, pan = clampedPan)
-    val screenToDocMatrix = remember(safeZoom, clampedPan.x, clampedPan.y) {
-        docTransform.toComposeScreenToPage()
+    // Keep InProgressStrokes in 1:1 screen pixels and convert finished strokes with scalar math
+    val identityMatrix = remember { ComposeMatrix() }
+    val wetBrush = remember(currentBrush, safeZoom) {
+        NoteBrushes.scaleBrushForZoom(currentBrush, safeZoom)
     }
 
     // Apply saved lastPageIndex once viewport dimensions are known (reopens PDF at last page viewed!)
@@ -262,7 +265,7 @@ fun StackedDocumentCanvas(
     }
 
     // Handle external jump requests (up/down arrows, jump-to-page dialog, fast-scroll)
-    LaunchedEffect(jumpToPageRequest, pageTops.size) {
+    LaunchedEffect(jumpToPageRequest) {
         val req = jumpToPageRequest ?: return@LaunchedEffect
         if (viewportSize.width <= 0 || viewportSize.height <= 0) return@LaunchedEffect
         val targetIdx = req.first.coerceIn(0, safePageCount - 1)
@@ -345,6 +348,8 @@ fun StackedDocumentCanvas(
         }
     }
 
+    var lastStrokeDownTransform by remember(docId) { mutableStateOf<PageTransform?>(null) }
+
     val currentZoom by rememberUpdatedState(safeZoom)
     val currentPan by rememberUpdatedState(clampedPan)
     val currentPageTops by rememberUpdatedState(pageTops)
@@ -392,16 +397,26 @@ fun StackedDocumentCanvas(
         )
     }
 
-    val stableNextBrush = remember { { currentOnGetNextBrush() } }
+    val stableNextBrush = remember {
+        { NoteBrushes.scaleBrushForZoom(currentOnGetNextBrush(), currentZoom) }
+    }
     val stableOnStrokesFinished = remember(docId) {
-        { docStrokes: List<Stroke> ->
+        { screenStrokes: List<Stroke> ->
             val tops = currentPageTops
+            val tf = lastStrokeDownTransform ?: PageTransform(currentZoom, currentPan)
             val grouped = mutableMapOf<Int, MutableList<Stroke>>()
-            for (s in docStrokes) {
-                val box = s.shape.computeBoundingBox()
-                val centerY = if (box != null) (box.yMin + box.yMax) * 0.5f else 0f
-                val targetPage = docToPage(Offset(0f, centerY)).first
-                val localStroke = NoteBrushes.offsetStroke(s, 0f, -tops[targetPage])
+            for (s in screenStrokes) {
+                if (s.inputs.size == 0) continue
+                val rawCenterY = NoteBrushes.strokeCenterY(s)
+                val docCenterY = (rawCenterY - tf.pan.y) / tf.zoom
+                val targetPage = docToPage(Offset(0f, docCenterY)).first
+                val localStroke = NoteBrushes.transformScreenStrokeToPage(
+                    stroke = s,
+                    zoom = tf.zoom,
+                    panX = tf.pan.x,
+                    panY = tf.pan.y,
+                    pageTopDocY = tops[targetPage]
+                ) ?: continue
                 pendingByPage.add(targetPage to localStroke)
                 grouped.getOrPut(targetPage) { mutableListOf() }.add(localStroke)
             }
@@ -423,6 +438,7 @@ fun StackedDocumentCanvas(
                 awaitPointerEventScope {
                     val velocityTracker = VelocityTracker()
                     var wasPenDown = false
+                    var prevPressedCount = 0
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
                         val now = SystemClock.uptimeMillis()
@@ -435,12 +451,17 @@ fun StackedDocumentCanvas(
                         val stylusDown = event.changes.any {
                             it.pressed && (it.type == PointerType.Stylus || it.type == PointerType.Eraser)
                         }
+                        val justStartedStylus = stylusDown && !wasPenDown
                         if (stylusDown != wasPenDown) {
                             wasPenDown = stylusDown
                             currentOnPenWriting(stylusDown)
                         }
 
                         val pressed = event.changes.filter { it.pressed }
+                        val pressedCount = pressed.size
+                        val isFreshDown = prevPressedCount == 0 && pressedCount > 0
+                        prevPressedCount = pressedCount
+
                         if (pressed.isEmpty()) {
                             if (event.type == PointerEventType.Release && !currentFingerDraw) {
                                 val vel = velocityTracker.calculateVelocity()
@@ -470,7 +491,17 @@ fun StackedDocumentCanvas(
                             hasStylusEvent ||
                             (now - lastStylusActiveMs < PALM_REJECT_COOLDOWN_MS)
 
-                        if (isPalmActive && !stylusDown) {
+                        if (justStartedStylus || (isFreshDown && pressedCount == 1 && pressed.first().type == PointerType.Touch && currentFingerDraw && !isPalmActive)) {
+                            lastStrokeDownTransform = PageTransform(currentZoom, currentPan)
+                        }
+
+                        if (stylusDown) {
+                            // Never let a resting palm trigger pinch-zoom/pan while writing with stylus
+                            event.changes.filter { it.type == PointerType.Touch }.forEach { it.consume() }
+                            continue
+                        }
+
+                        if (isPalmActive) {
                             event.changes.filter { it.type == PointerType.Touch }.forEach { it.consume() }
                             continue
                         }
@@ -512,6 +543,9 @@ fun StackedDocumentCanvas(
     ) {
         // Layer 1: Virtualized pages + crisp paper/PDF backgrounds + razor-sharp vector dry ink
         Canvas(modifier = Modifier.fillMaxSize()) {
+            // Read strokeVersionToken inside draw scope so dry ink ALWAYS invalidates on edit/undo/redo
+            val ver = strokeVersionToken
+            if (ver < 0) return@Canvas
             val z = docTransform.zoom
             val p = docTransform.pan
             val vpW = size.width
@@ -806,9 +840,10 @@ fun StackedDocumentCanvas(
             else -> {
                 if (viewportSize.width > 0 && viewportSize.height > 0) {
                     InProgressStrokes(
-                        defaultBrush = currentBrush,
+                        modifier = Modifier.fillMaxSize(),
+                        defaultBrush = wetBrush,
                         nextBrush = stableNextBrush,
-                        pointerEventToWorldTransform = screenToDocMatrix,
+                        pointerEventToWorldTransform = identityMatrix,
                         textureBitmapStore = textureStore,
                         onStrokesFinished = stableOnStrokesFinished
                     )
