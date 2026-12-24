@@ -501,7 +501,6 @@ fun InfiniteCanvasSurface(
             }
             else -> {
                 InProgressStrokes(
-                    modifier = Modifier.fillMaxSize(),
                     defaultBrush = wetBrush,
                     nextBrush = stableNextBrush,
                     pointerEventToWorldTransform = identityMatrix,

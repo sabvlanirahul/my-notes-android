@@ -840,7 +840,6 @@ fun StackedDocumentCanvas(
             else -> {
                 if (viewportSize.width > 0 && viewportSize.height > 0) {
                     InProgressStrokes(
-                        modifier = Modifier.fillMaxSize(),
                         defaultBrush = wetBrush,
                         nextBrush = stableNextBrush,
                         pointerEventToWorldTransform = identityMatrix,
