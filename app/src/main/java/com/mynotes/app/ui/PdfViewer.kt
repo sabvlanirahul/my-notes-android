@@ -189,7 +189,14 @@ fun SinglePagePdfViewer(
     val currentOnCanvasTapDismiss by rememberUpdatedState(onCanvasTapWhenPopoverOpen)
 
     val stableNextBrush = remember {
-        { NoteBrushes.scaleBrushForZoom(currentOnGetNextBrush(), currentZoom) }
+        {
+            NoteBrushes.scaleBrushForZoom(
+                brush = currentOnGetNextBrush(),
+                zoom = currentZoom,
+                panX = currentPan.x,
+                panY = currentPan.y
+            )
+        }
     }
     val stableOnStrokesFinished = remember(docId) {
         { screenStrokes: List<Stroke> ->

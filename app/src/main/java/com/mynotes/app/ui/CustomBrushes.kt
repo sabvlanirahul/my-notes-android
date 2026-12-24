@@ -13,12 +13,16 @@ import androidx.ink.brush.InputToolType
 import androidx.ink.brush.SelfOverlap
 import androidx.ink.brush.StockBrushes
 import androidx.ink.brush.TextureBitmapStore
+import androidx.ink.brush.behavior.BinaryOpNode
+import androidx.ink.brush.behavior.ConstantNode
 import androidx.ink.brush.behavior.DampingNode
+import androidx.ink.brush.behavior.InterpolationNode
 import androidx.ink.brush.behavior.NoiseNode
 import androidx.ink.brush.behavior.OutOfRange
 import androidx.ink.brush.behavior.ProgressDomain
 import androidx.ink.brush.behavior.SourceNode
 import androidx.ink.brush.behavior.TargetNode
+import androidx.ink.brush.behavior.ToolTypeFilterNode
 import androidx.ink.brush.compose.createWithComposeColor
 import androidx.ink.strokes.MutableStrokeInputBatch
 import androidx.ink.strokes.Stroke
@@ -37,9 +41,12 @@ import kotlin.random.Random
 class CustomBrushTextureStore : TextureBitmapStore {
 
     private val textures: Map<String, Bitmap> by lazy {
+        val pencilHeight = createPencilHeightfield(256)
         mapOf(
             TEX_PENCIL_GRAIN to createVelvetPencilBitmap(256),
             TEX_SOFT_HALO to createFeatheredHaloBitmap(256),
+            TEX_PENCIL_TOOTH to createPencilToothBitmap(256, pencilHeight),
+            TEX_PENCIL_EDGE to createPencilEdgeMistBitmap(256, pencilHeight),
             TEX_SKETCH_TOOTH to createSketchToothBitmap(256),
             TEX_CRAYON_WAX to createSmoothCrayonBitmap(256),
             TEX_CHARCOAL_DUST to createCharcoalDustBitmap(256),
@@ -190,9 +197,53 @@ class CustomBrushTextureStore : TextureBitmapStore {
         return Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888)
     }
 
+    /**
+     * Shared seamless 256x256 cold-press paper heightfield tuned so at 1x zoom
+     * (200 page px tile) fine white paper pores remain crisp (~2-3 px) even inside
+     * heavily pressed strokes, and stay sharp when zoomed.
+     */
+    private fun createPencilHeightfield(size: Int): FloatArray {
+        val nBroad = smoothValueNoise(size, 32, 8101)
+        val nTooth = smoothValueNoise(size, 64, 8202)
+        val nMicro = smoothValueNoise(size, 112, 8303)
+        val rng = Random(8404)
+        return FloatArray(size * size) { i ->
+            nBroad[i] * 0.22f + nTooth[i] * 0.44f + nMicro[i] * 0.22f + rng.nextFloat() * 0.12f
+        }
+    }
+
+    // Fine powdery paper-tooth grain for Pencil mid and core coats (white RGB so MODULATE preserves ink color)
+    private fun createPencilToothBitmap(size: Int, heightfield: FloatArray): Bitmap {
+        val pixels = IntArray(size * size)
+        for (i in 0 until size * size) {
+            val h = heightfield[i]
+            val alpha = when {
+                h < 0.34f -> 0.04f + (h / 0.34f) * 0.10f
+                h < 0.46f -> 0.14f + ((h - 0.34f) / 0.12f) * 0.50f
+                h < 0.60f -> 0.64f + ((h - 0.46f) / 0.14f) * 0.28f
+                else -> 0.92f + ((h - 0.60f) / 0.40f) * 0.08f
+            }.coerceIn(0f, 1f)
+            pixels[i] = AndroidColor.argb((alpha * 255f).toInt(), 255, 255, 255)
+        }
+        return Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888)
+    }
+
+    // Sparser dust mist derived from the SAME paper heightfield so outer feathered edge catches only tall ridges
+    private fun createPencilEdgeMistBitmap(size: Int, heightfield: FloatArray): Bitmap {
+        val pixels = IntArray(size * size)
+        for (i in 0 until size * size) {
+            val h = heightfield[i]
+            val alpha = ((h - 0.42f) / 0.24f).coerceIn(0f, 0.90f)
+            pixels[i] = AndroidColor.argb((alpha * 255f).toInt(), 255, 255, 255)
+        }
+        return Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888)
+    }
+
     companion object {
         const val TEX_PENCIL_GRAIN = "pencil-grain"
         const val TEX_SOFT_HALO = "soft-halo"
+        const val TEX_PENCIL_TOOTH = "pencil-paper-tooth"
+        const val TEX_PENCIL_EDGE = "pencil-edge-mist"
         const val TEX_SKETCH_TOOTH = "sketch-tooth"
         const val TEX_CRAYON_WAX = "crayon-wax"
         const val TEX_CHARCOAL_DUST = "charcoal-dust"
@@ -525,121 +576,171 @@ object NoteBrushes {
 
     // ─── PENCILS & ART SECTION (two-coat feathery soft edges!) ─────────────────
 
-    // 8. Classic Graphite Pencil — lighter, textured graphite tooth with soft feathered edge & no start blob
-    val pencilTexturedFamily: BrushFamily by lazy {
-        BrushFamily(
-            coats = listOf(
-                // Coat 0: Gentle airy powdery halo for soft anti-harsh edges
-                BrushCoat(
-                    tip = BrushTip(
-                        scaleX = 1.20f,
-                        scaleY = 1.22f,
-                        cornerRounding = 1.0f,
-                        behaviors = listOf(
-                            directBehavior(
-                                source = SourceNode.Source.DISTANCE_TRAVELED_IN_MULTIPLES_OF_BRUSH_SIZE,
-                                sourceStart = 0f,
-                                sourceEnd = 2.0f,
-                                target = TargetNode.Target.SIZE_MULTIPLIER,
-                                targetStart = 0.72f,
-                                targetEnd = 1.0f
-                            ),
-                            smoothedBehavior(
-                                source = SourceNode.Source.SPEED_IN_MULTIPLES_OF_BRUSH_SIZE_PER_SECOND,
-                                sourceStart = 0f,
-                                sourceEnd = 18f,
-                                target = TargetNode.Target.OPACITY_MULTIPLIER,
-                                targetStart = 0.85f,
-                                targetEnd = 0.36f,
-                                dampingSeconds = 0.14f
-                            )
-                        )
-                    ),
-                    paint = BrushPaint(
-                        selfOverlap = SelfOverlap.ANY,
-                        colorFunctions = listOf(BrushPaint.ColorFunction.OpacityMultiplier(0.22f)),
-                        textureLayers = listOf(
-                            BrushPaint.TilingTexture(
-                                clientTextureId = CustomBrushTextureStore.TEX_SOFT_HALO,
-                                sizeX = 1.6f,
-                                sizeY = 1.6f,
-                                sizeUnit = BrushPaint.TextureLayer.SizeUnit.BRUSH_SIZE,
-                                blendMode = BrushPaint.TextureLayer.BlendMode.MODULATE
-                            )
-                        )
-                    )
-                ),
-                // Coat 1: Lighter velvety stippled graphite core
-                BrushCoat(
-                    tip = BrushTip(
-                        scaleX = 0.88f,
-                        scaleY = 0.94f,
-                        cornerRounding = 1.0f,
-                        behaviors = listOf(
-                            directBehavior(
-                                source = SourceNode.Source.DISTANCE_TRAVELED_IN_MULTIPLES_OF_BRUSH_SIZE,
-                                sourceStart = 0f,
-                                sourceEnd = 2.0f,
-                                target = TargetNode.Target.SIZE_MULTIPLIER,
-                                targetStart = 0.74f,
-                                targetEnd = 1.0f
-                            ),
-                            smoothedBehavior(
-                                source = SourceNode.Source.TILT_IN_RADIANS,
-                                sourceStart = 0f,
-                                sourceEnd = (Math.PI / 2).toFloat(),
-                                target = TargetNode.Target.WIDTH_MULTIPLIER,
-                                targetStart = 1.0f,
-                                targetEnd = 1.85f,
-                                dampingSeconds = 0.12f
-                            ),
-                            smoothedBehavior(
-                                source = SourceNode.Source.NORMALIZED_PRESSURE,
-                                sourceStart = 0f,
-                                sourceEnd = 1f,
-                                target = TargetNode.Target.OPACITY_MULTIPLIER,
-                                targetStart = 0.38f,
-                                targetEnd = 0.92f,
-                                dampingSeconds = 0.10f
-                            ),
-                            smoothedBehavior(
-                                source = SourceNode.Source.SPEED_IN_MULTIPLES_OF_BRUSH_SIZE_PER_SECOND,
-                                sourceStart = 0f,
-                                sourceEnd = 18f,
-                                target = TargetNode.Target.OPACITY_MULTIPLIER,
-                                targetStart = 0.94f,
-                                targetEnd = 0.50f,
-                                dampingSeconds = 0.14f
-                            ),
-                            noiseBehavior(
-                                target = TargetNode.Target.POSITION_OFFSET_LATERAL_IN_MULTIPLES_OF_BRUSH_SIZE,
-                                targetStart = -0.02f,
-                                targetEnd = 0.02f,
-                                basePeriodCm = 0.35f,
-                                seed = 77
-                            )
-                        )
-                    ),
-                    paint = BrushPaint(
-                        selfOverlap = SelfOverlap.ANY,
-                        colorFunctions = listOf(BrushPaint.ColorFunction.OpacityMultiplier(0.72f)),
-                        textureLayers = listOf(
-                            BrushPaint.TilingTexture(
-                                clientTextureId = CustomBrushTextureStore.TEX_PENCIL_GRAIN,
-                                sizeX = 1.4f,
-                                sizeY = 1.4f,
-                                sizeUnit = BrushPaint.TextureLayer.SizeUnit.BRUSH_SIZE,
-                                blendMode = BrushPaint.TextureLayer.BlendMode.MODULATE
-                            )
-                        )
-                    )
+    private val PENCIL_TILE_SIZE_PAGE_PX = 200f
+
+    private val wetPencilFamilies = object : LinkedHashMap<BrushFamily, Unit>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<BrushFamily, Unit>?): Boolean =
+            size > 16
+    }
+
+    @Synchronized
+    private fun registerWetPencilFamily(family: BrushFamily) {
+        wetPencilFamilies[family] = Unit
+    }
+
+    @Synchronized
+    private fun isWetPencilFamily(family: BrushFamily): Boolean =
+        wetPencilFamilies.containsKey(family)
+
+    private fun positiveMod(value: Float, modulus: Float): Float =
+        ((value % modulus) + modulus) % modulus
+
+    /**
+     * Light pressure = faint, hard pressure = dark for stylus input.
+     * Falls back to speed (slow = dark, fast = faint) when no stylus pressure is available
+     * (e.g., finger/mouse input or styluses without pressure data).
+     */
+    private fun pencilOpacityBehavior(): BrushBehavior {
+        val stylusPressure = ToolTypeFilterNode(
+            enabledToolTypes = setOf(InputToolType.STYLUS),
+            input = DampingNode(
+                dampingSource = ProgressDomain.TIME_IN_SECONDS,
+                dampingGap = 0.06f,
+                input = SourceNode(
+                    source = SourceNode.Source.NORMALIZED_PRESSURE,
+                    sourceValueRangeStart = 0.05f,
+                    sourceValueRangeEnd = 0.92f,
+                    sourceOutOfRangeBehavior = OutOfRange.CLAMP
                 )
-            ),
-            inputModel = BrushFamily.InputModel.SlidingWindowModel(
-                windowDurationMillis = 30L,
-                upsamplingFrequencyHz = 180
             )
         )
+        val invertedSpeed = InterpolationNode(
+            interpolation = InterpolationNode.Interpolation.LERP,
+            paramInput = DampingNode(
+                dampingSource = ProgressDomain.TIME_IN_SECONDS,
+                dampingGap = 0.08f,
+                input = SourceNode(
+                    source = SourceNode.Source.SPEED_IN_MULTIPLES_OF_BRUSH_SIZE_PER_SECOND,
+                    sourceValueRangeStart = 0f,
+                    sourceValueRangeEnd = 16f,
+                    sourceOutOfRangeBehavior = OutOfRange.CLAMP
+                )
+            ),
+            startInput = ConstantNode(1f),
+            endInput = ConstantNode(0f)
+        )
+        return BrushBehavior(
+            terminalNode = TargetNode(
+                target = TargetNode.Target.OPACITY_MULTIPLIER,
+                targetModifierRangeStart = 0.25f,
+                targetModifierRangeEnd = 1.0f,
+                input = BinaryOpNode(
+                    operation = BinaryOpNode.BinaryOp.OR_ELSE,
+                    firstInput = stylusPressure,
+                    secondInput = invertedSpeed
+                )
+            )
+        )
+    }
+
+    private fun pencilCoat(
+        scale: Float,
+        baseOpacity: Float,
+        textureId: String,
+        tileSize: Float,
+        offsetX: Float,
+        offsetY: Float
+    ): BrushCoat = BrushCoat(
+        tip = BrushTip(
+            scaleX = scale,
+            scaleY = scale,
+            cornerRounding = 1.0f,
+            behaviors = listOf(
+                directBehavior(
+                    source = SourceNode.Source.DISTANCE_TRAVELED_IN_MULTIPLES_OF_BRUSH_SIZE,
+                    sourceStart = 0f,
+                    sourceEnd = 1.4f,
+                    target = TargetNode.Target.SIZE_MULTIPLIER,
+                    targetStart = 0.84f,
+                    targetEnd = 1.0f
+                ),
+                directBehavior(
+                    source = SourceNode.Source.DISTANCE_REMAINING_IN_MULTIPLES_OF_BRUSH_SIZE,
+                    sourceStart = 0f,
+                    sourceEnd = 1.4f,
+                    target = TargetNode.Target.SIZE_MULTIPLIER,
+                    targetStart = 0.80f,
+                    targetEnd = 1.0f
+                ),
+                pencilOpacityBehavior()
+            )
+        ),
+        paint = BrushPaint(
+            // SelfOverlap.ANY is required so CanvasMeshRenderer renders per-vertex OPACITY_MULTIPLIER
+            // (pressure/speed shading) on Android 14+. Continuous circular ribbon (zero particle gap,
+            // zero lateral noise jitter) eliminates stamp-overlap dots along the stroke.
+            selfOverlap = SelfOverlap.ANY,
+            colorFunctions = listOf(BrushPaint.ColorFunction.OpacityMultiplier(baseOpacity)),
+            textureLayers = listOf(
+                BrushPaint.TilingTexture(
+                    clientTextureId = textureId,
+                    sizeX = tileSize,
+                    sizeY = tileSize,
+                    offsetX = offsetX,
+                    offsetY = offsetY,
+                    origin = BrushPaint.TilingTexture.Origin.STROKE_SPACE_ORIGIN,
+                    sizeUnit = BrushPaint.TextureLayer.SizeUnit.STROKE_COORDINATES,
+                    wrapX = BrushPaint.TextureLayer.Wrap.REPEAT,
+                    wrapY = BrushPaint.TextureLayer.Wrap.REPEAT,
+                    blendMode = BrushPaint.TextureLayer.BlendMode.MODULATE
+                )
+            )
+        )
+    )
+
+    private fun buildPencilTexturedFamily(
+        tileSize: Float,
+        offsetX: Float = 0f,
+        offsetY: Float = 0f
+    ): BrushFamily = BrushFamily(
+        coats = listOf(
+            // Coat 0: Outer soft feathered mist catching only the tallest paper ridges
+            pencilCoat(
+                scale = 1.28f,
+                baseOpacity = 0.32f,
+                textureId = CustomBrushTextureStore.TEX_PENCIL_EDGE,
+                tileSize = tileSize,
+                offsetX = offsetX,
+                offsetY = offsetY
+            ),
+            // Coat 1: Soft mid feather transition locked to the same paper tooth
+            pencilCoat(
+                scale = 1.06f,
+                baseOpacity = 0.46f,
+                textureId = CustomBrushTextureStore.TEX_PENCIL_TOOTH,
+                tileSize = tileSize,
+                offsetX = offsetX,
+                offsetY = offsetY
+            ),
+            // Coat 2: Rich grainy core preserving fine white paper pores even at heavy pressure
+            pencilCoat(
+                scale = 0.84f,
+                baseOpacity = 0.88f,
+                textureId = CustomBrushTextureStore.TEX_PENCIL_TOOTH,
+                tileSize = tileSize,
+                offsetX = offsetX,
+                offsetY = offsetY
+            )
+        ),
+        inputModel = BrushFamily.InputModel.SlidingWindowModel(
+            windowDurationMillis = 20L,
+            upsamplingFrequencyHz = 180
+        )
+    )
+
+    // 8. Soft Grainy Pencil — fine page-fixed paper tooth, soft feathered edges, rounded ends, pressure/speed opacity
+    val pencilTexturedFamily: BrushFamily by lazy {
+        buildPencilTexturedFamily(tileSize = PENCIL_TILE_SIZE_PAGE_PX)
     }
 
     val pencilSolidFamily: BrushFamily by lazy {
@@ -1377,12 +1478,40 @@ object NoteBrushes {
      * Scales a brush's size for the current zoom level so wet ink rendered on an
      * IDENTITY InProgressStrokes layer matches zoomed dry ink thickness and size-relative
      * tapers/speeds 1:1 while preserving 0f < epsilon <= size.
+     * For Pencil, also scales and offsets the page-fixed paper-tooth tiling texture so the
+     * live stroke's grain matches saved page-space strokes pixel-for-pixel.
      */
-    fun scaleBrushForZoom(brush: Brush, zoom: Float): Brush {
+    fun scaleBrushForZoom(
+        brush: Brush,
+        zoom: Float,
+        panX: Float = 0f,
+        panY: Float = 0f,
+        pageTopDocY: Float = 0f
+    ): Brush {
         val safeZoom = zoom.coerceIn(0.25f, 5f)
-        if (abs(safeZoom - 1f) < 0.001f) return brush
-        val scaledSize = (brush.size * safeZoom).coerceAtLeast(0.05f)
-        val scaledEps = (scaledSize * 0.02f).coerceIn(0.01f, 0.2f).coerceAtMost(scaledSize)
+        val isIdentityScale = abs(safeZoom - 1f) < 0.001f
+        val isPencil = brush.family == pencilTexturedFamily
+        if (!isPencil && isIdentityScale) return brush
+
+        val scaledSize = if (isIdentityScale) brush.size else (brush.size * safeZoom).coerceAtLeast(0.05f)
+        val scaledEps = if (isIdentityScale) brush.epsilon else (scaledSize * 0.02f).coerceIn(0.01f, 0.2f).coerceAtMost(scaledSize)
+
+        if (isPencil) {
+            val screenTile = PENCIL_TILE_SIZE_PAGE_PX * safeZoom
+            val offX = positiveMod(-panX / screenTile, 1f)
+            val offY = positiveMod(-(panY / screenTile + pageTopDocY / PENCIL_TILE_SIZE_PAGE_PX), 1f)
+            val zeroOffX = minOf(offX, 1f - offX) < 0.001f
+            val zeroOffY = minOf(offY, 1f - offY) < 0.001f
+            if (isIdentityScale && zeroOffX && zeroOffY) return brush
+            val wetFamily = buildPencilTexturedFamily(
+                tileSize = screenTile,
+                offsetX = offX,
+                offsetY = offY
+            )
+            registerWetPencilFamily(wetFamily)
+            return brush.copy(family = wetFamily, size = scaledSize, epsilon = scaledEps)
+        }
+
         return brush.copy(size = scaledSize, epsilon = scaledEps)
     }
 
@@ -1409,7 +1538,7 @@ object NoteBrushes {
      * into page-local coordinates using explicit scalar inverse math:
      *   pageX = (screenX - panX) / zoom
      *   pageY = (screenY - panY) / zoom - pageTopDocY
-     * Also restores the brush size from screen space back into page space.
+     * Also restores brush size (and canonical Pencil family) back into page space.
      */
     fun transformScreenStrokeToPage(
         stroke: Stroke,
@@ -1421,11 +1550,25 @@ object NoteBrushes {
         val src = stroke.inputs
         if (src.size == 0) return null
         val safeZoom = zoom.coerceIn(0.25f, 5f)
-        val isIdentity = abs(safeZoom - 1f) < 0.001f &&
+        val canonicalFamily = if (isWetPencilFamily(stroke.brush.family)) pencilTexturedFamily else stroke.brush.family
+        val familyChanged = canonicalFamily !== stroke.brush.family
+        val isIdentityScale = abs(safeZoom - 1f) < 0.001f
+        val isIdentity = isIdentityScale &&
             abs(panX) < 0.001f &&
             abs(panY) < 0.001f &&
             abs(pageTopDocY) < 0.001f
-        if (isIdentity) return stroke
+
+        val pageBrush = if (isIdentityScale) {
+            if (familyChanged) stroke.brush.copy(family = canonicalFamily) else stroke.brush
+        } else {
+            val pageSize = (stroke.brush.size / safeZoom).coerceAtLeast(0.05f)
+            val pageEps = (pageSize * 0.02f).coerceIn(0.01f, 0.2f).coerceAtMost(pageSize)
+            stroke.brush.copy(family = canonicalFamily, size = pageSize, epsilon = pageEps)
+        }
+
+        if (isIdentity) {
+            return if (familyChanged) Stroke(brush = pageBrush, inputs = src) else stroke
+        }
 
         val scratch = StrokeInput()
         val dst = MutableStrokeInputBatch()
@@ -1440,13 +1583,6 @@ object NoteBrushes {
                 tiltRadians = scratch.tiltRadians,
                 orientationRadians = scratch.orientationRadians
             )
-        }
-        val pageBrush = if (abs(safeZoom - 1f) < 0.001f) {
-            stroke.brush
-        } else {
-            val pageSize = (stroke.brush.size / safeZoom).coerceAtLeast(0.05f)
-            val pageEps = (pageSize * 0.02f).coerceIn(0.01f, 0.2f).coerceAtMost(pageSize)
-            stroke.brush.copy(size = pageSize, epsilon = pageEps)
         }
         return Stroke(brush = pageBrush, inputs = dst)
     }
@@ -1467,7 +1603,7 @@ object NoteBrushes {
         // Page 0: Core 4 requested styles + Pens
         PenTestSpec(0, 0.095f, "Fountain Pen (Default) — pressure + speed taper", fountainFamily, Color(0xFF132B3A), 12f),
         PenTestSpec(0, 0.185f, "Ball Pen — uniform width, rounded ends", ballpointFamily, Color(0xFF1D4ED8), 8f, usePressureWave = false),
-        PenTestSpec(0, 0.275f, "Pencil — lighter, textured graphite grain", pencilTexturedFamily, Color(0xFF334155), 14f, alpha = 0.85f),
+        PenTestSpec(0, 0.275f, "Pencil — fine page-fixed grain, pressure/speed opacity", pencilTexturedFamily, Color(0xFF334155), 14f, alpha = 0.85f),
         PenTestSpec(0, 0.365f, "Highlighter — wide, see-through, flat tip", highlighterFamily, Color(0xFFFACC15), 34f, alpha = 0.36f, usePressureWave = false),
         PenTestSpec(0, 0.465f, "Calligraphy — flat 42° chisel nib", calligraphyFamily, Color(0xFF7C3AED), 14f),
         PenTestSpec(0, 0.555f, "Gel Pen — silky smooth rollerball", gelFamily, Color(0xFF0F766E), 10f),

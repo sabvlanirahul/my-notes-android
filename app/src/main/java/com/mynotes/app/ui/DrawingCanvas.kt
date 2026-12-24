@@ -209,7 +209,15 @@ fun InfiniteCanvasSurface(
     val currentOnCanvasTapDismiss by rememberUpdatedState(onCanvasTapWhenPopoverOpen)
 
     val stableNextBrush = remember {
-        { NoteBrushes.scaleBrushForZoom(currentOnGetNextBrush(), currentTransform.zoom) }
+        {
+            val tf = currentTransform
+            NoteBrushes.scaleBrushForZoom(
+                brush = currentOnGetNextBrush(),
+                zoom = tf.zoom,
+                panX = tf.pan.x,
+                panY = tf.pan.y
+            )
+        }
     }
     val stableOnStrokesFinished = remember(noteId) {
         { screenStrokes: List<Stroke> ->

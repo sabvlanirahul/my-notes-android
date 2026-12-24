@@ -349,6 +349,7 @@ fun StackedDocumentCanvas(
     }
 
     var lastStrokeDownTransform by remember(docId) { mutableStateOf<PageTransform?>(null) }
+    var lastStrokeDownPageTop by remember(docId) { mutableStateOf(0f) }
 
     val currentZoom by rememberUpdatedState(safeZoom)
     val currentPan by rememberUpdatedState(clampedPan)
@@ -398,7 +399,16 @@ fun StackedDocumentCanvas(
     }
 
     val stableNextBrush = remember {
-        { NoteBrushes.scaleBrushForZoom(currentOnGetNextBrush(), currentZoom) }
+        {
+            val tf = lastStrokeDownTransform ?: PageTransform(currentZoom, currentPan)
+            NoteBrushes.scaleBrushForZoom(
+                brush = currentOnGetNextBrush(),
+                zoom = tf.zoom,
+                panX = tf.pan.x,
+                panY = tf.pan.y,
+                pageTopDocY = lastStrokeDownPageTop
+            )
+        }
     }
     val stableOnStrokesFinished = remember(docId) {
         { screenStrokes: List<Stroke> ->
@@ -493,6 +503,20 @@ fun StackedDocumentCanvas(
 
                         if (justStartedStylus || (isFreshDown && pressedCount == 1 && pressed.first().type == PointerType.Touch && currentFingerDraw && !isPalmActive)) {
                             lastStrokeDownTransform = PageTransform(currentZoom, currentPan)
+                            val downPos = if (justStartedStylus) {
+                                event.changes.firstOrNull {
+                                    it.pressed && (it.type == PointerType.Stylus || it.type == PointerType.Eraser)
+                                }?.position
+                            } else {
+                                pressed.firstOrNull()?.position
+                            }
+                            val downDocY = if (downPos != null) {
+                                (downPos.y - currentPan.y) / currentZoom
+                            } else {
+                                -currentPan.y / currentZoom
+                            }
+                            val downPageIdx = docToPage(Offset(0f, downDocY)).first
+                            lastStrokeDownPageTop = currentPageTops.getOrElse(downPageIdx) { 0f }
                         }
 
                         if (stylusDown) {
