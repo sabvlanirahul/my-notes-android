@@ -9,6 +9,67 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 
 object NoteIcons {
+    val Checklist: ImageVector by lazy {
+        strokeIcon("Checklist") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(5f, 3f)
+                horizontalLineTo(19f)
+                curveTo(20.1f, 3f, 21f, 3.9f, 21f, 5f)
+                verticalLineTo(19f)
+                curveTo(21f, 20.1f, 20.1f, 21f, 19f, 21f)
+                horizontalLineTo(5f)
+                curveTo(3.9f, 21f, 3f, 20.1f, 3f, 19f)
+                verticalLineTo(5f)
+                curveTo(3f, 3.9f, 3.9f, 3f, 5f, 3f)
+                close()
+                moveTo(8f, 12.2f)
+                lineTo(10.8f, 15f)
+                lineTo(16.2f, 9.2f)
+            }
+        }
+    }
+
+    val Palette: ImageVector by lazy {
+        strokeIcon("Palette") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(12f, 3f)
+                curveTo(7.03f, 3f, 3f, 7.03f, 3f, 12f)
+                curveTo(3f, 16.97f, 7.03f, 21f, 12f, 21f)
+                curveTo(13.1f, 21f, 14f, 20.1f, 14f, 19f)
+                curveTo(14f, 18.4f, 13.75f, 17.85f, 13.35f, 17.45f)
+                curveTo(12.95f, 17.05f, 12.75f, 16.5f, 12.75f, 15.9f)
+                curveTo(12.75f, 14.85f, 13.6f, 14f, 14.65f, 14f)
+                horizontalLineTo(17f)
+                curveTo(19.2f, 14f, 21f, 12.2f, 21f, 10f)
+                curveTo(21f, 6.13f, 16.97f, 3f, 12f, 3f)
+                close()
+            }
+            path(
+                fill = SolidColor(Color.Black)
+            ) {
+                moveTo(7.5f, 11.5f)
+                arcToRelative(1.2f, 1.2f, 0f, true, true, 0.01f, 0f)
+                close()
+                moveTo(10.5f, 7.8f)
+                arcToRelative(1.2f, 1.2f, 0f, true, true, 0.01f, 0f)
+                close()
+                moveTo(15f, 8.2f)
+                arcToRelative(1.2f, 1.2f, 0f, true, true, 0.01f, 0f)
+                close()
+            }
+        }
+    }
+
     val Plus: ImageVector by lazy {
         strokeIcon("Plus") {
             path(

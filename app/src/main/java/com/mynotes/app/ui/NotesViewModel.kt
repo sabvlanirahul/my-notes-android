@@ -14,10 +14,13 @@ import androidx.ink.geometry.MutableVec
 import androidx.ink.strokes.Stroke
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.mynotes.app.data.ChecklistItem
 import com.mynotes.app.data.EditorMode
 import com.mynotes.app.data.NoteDocument
 import com.mynotes.app.data.NoteSummary
 import com.mynotes.app.data.NotesRepository
+import com.mynotes.app.data.PageColor
+import com.mynotes.app.data.PageTemplate
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,11 +38,12 @@ enum class DrawingTool(val label: String, val defaultSize: Float, val minSize: F
 
 val InkColorPalette = listOf(
     Color(0xFF111827), // Obsidian Black
+    Color(0xFFFFFFFF), // Chalk White (for dark paper)
     Color(0xFF2563EB), // Royal Blue
     Color(0xFFDC2626), // Crimson
     Color(0xFF059669), // Forest Green
     Color(0xFFD97706), // Amber
-    Color(0xFFFACC15)  // Yellow (great for highlighter)
+    Color(0xFFFACC15)  // Yellow (highlighter)
 )
 
 data class NotesUiState(
@@ -49,6 +53,9 @@ data class NotesUiState(
     val activeNoteId: String? = null,
     val activeTitle: String = "",
     val activeBodyText: String = "",
+    val activePageTemplate: PageTemplate = PageTemplate.PLAIN,
+    val activePageColor: PageColor = PageColor.WHITE,
+    val activeChecklist: List<ChecklistItem> = emptyList(),
     val activeIsPinned: Boolean = false,
     val activeCreatedAt: Long = 0L,
     val activeUpdatedAt: Long = 0L,
@@ -119,11 +126,19 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         val draft = NoteDocument(createdAt = now, updatedAt = now)
         isNewUnsavedNote = true
         resetHistory(emptyList())
+        val initialChecklist = if (initialMode == EditorMode.CHECKLIST) {
+            listOf(ChecklistItem())
+        } else {
+            emptyList()
+        }
         _uiState.update {
             it.copy(
                 activeNoteId = draft.id,
                 activeTitle = "",
                 activeBodyText = "",
+                activePageTemplate = PageTemplate.PLAIN,
+                activePageColor = PageColor.WHITE,
+                activeChecklist = initialChecklist,
                 activeIsPinned = false,
                 activeCreatedAt = now,
                 activeUpdatedAt = now,
@@ -132,7 +147,8 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                 strokes = emptyList(),
                 canUndo = false,
                 canRedo = false,
-                activeTool = DrawingTool.PEN
+                activeTool = DrawingTool.PEN,
+                selectedColor = InkColorPalette.first()
             )
         }
         refreshBrush()
@@ -143,16 +159,21 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
             val doc = repository.loadNote(noteId) ?: return@launch
             isNewUnsavedNote = false
             resetHistory(doc.strokes)
-            val initialMode = if (doc.strokes.isEmpty() && doc.bodyText.isNotBlank()) {
-                EditorMode.TEXT
-            } else {
-                EditorMode.DRAW
+            val initialMode = when {
+                doc.strokes.isNotEmpty() -> EditorMode.DRAW
+                doc.checklist.isNotEmpty() -> EditorMode.CHECKLIST
+                doc.bodyText.isNotBlank() -> EditorMode.TEXT
+                else -> EditorMode.DRAW
             }
+            val defaultInk = if (doc.pageColor.isDark) Color.White else InkColorPalette.first()
             _uiState.update {
                 it.copy(
                     activeNoteId = doc.id,
                     activeTitle = doc.title,
                     activeBodyText = doc.bodyText,
+                    activePageTemplate = doc.pageTemplate,
+                    activePageColor = doc.pageColor,
+                    activeChecklist = doc.checklist,
                     activeIsPinned = doc.isPinned,
                     activeCreatedAt = doc.createdAt,
                     activeUpdatedAt = doc.updatedAt,
@@ -161,7 +182,8 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                     strokes = doc.strokes,
                     canUndo = false,
                     canRedo = false,
-                    activeTool = DrawingTool.PEN
+                    activeTool = DrawingTool.PEN,
+                    selectedColor = defaultInk
                 )
             }
             refreshBrush()
@@ -173,13 +195,13 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         val state = _uiState.value
         val noteId = state.activeNoteId ?: return
         val doc = currentDocumentSnapshot()
-        val isEmpty = doc != null && doc.title.isBlank() && doc.bodyText.isBlank() && doc.strokes.isEmpty()
+        val isEmpty = doc != null && doc.isEffectivelyEmpty
 
-        // Immediately return to list for snappy navigation
         _uiState.update {
             it.copy(
                 activeNoteId = null,
                 strokes = emptyList(),
+                activeChecklist = emptyList(),
                 isSaving = false
             )
         }
@@ -197,7 +219,9 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteActiveNote() {
         debouncedSaveJob?.cancel()
         val noteId = _uiState.value.activeNoteId ?: return
-        _uiState.update { it.copy(activeNoteId = null, strokes = emptyList(), isSaving = false) }
+        _uiState.update {
+            it.copy(activeNoteId = null, strokes = emptyList(), activeChecklist = emptyList(), isSaving = false)
+        }
         viewModelScope.launch {
             repository.deleteNote(noteId)
             refreshNotesList()
@@ -225,7 +249,37 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setEditorMode(mode: EditorMode) {
-        _uiState.update { it.copy(editorMode = mode) }
+        _uiState.update { state ->
+            val updatedChecklist = if (mode == EditorMode.CHECKLIST && state.activeChecklist.isEmpty()) {
+                listOf(ChecklistItem())
+            } else {
+                state.activeChecklist
+            }
+            state.copy(editorMode = mode, activeChecklist = updatedChecklist)
+        }
+    }
+
+    fun setPageTemplate(template: PageTemplate) {
+        _uiState.update { it.copy(activePageTemplate = template, activeUpdatedAt = System.currentTimeMillis()) }
+        persistActiveNoteNow()
+    }
+
+    fun setPageColor(pageColor: PageColor) {
+        _uiState.update { state ->
+            // Automatically swap black <-> white ink so strokes remain readable on dark/light paper
+            val nextInk = when {
+                pageColor.isDark && state.selectedColor == Color(0xFF111827) -> Color.White
+                !pageColor.isDark && state.selectedColor == Color.White -> Color(0xFF111827)
+                else -> state.selectedColor
+            }
+            state.copy(
+                activePageColor = pageColor,
+                selectedColor = nextInk,
+                activeUpdatedAt = System.currentTimeMillis()
+            )
+        }
+        refreshBrush()
+        persistActiveNoteNow()
     }
 
     fun updateTitle(newTitle: String) {
@@ -238,12 +292,58 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         scheduleDebouncedSave()
     }
 
+    // Checklist actions
+    fun addChecklistItem() {
+        _uiState.update {
+            it.copy(
+                activeChecklist = it.activeChecklist + ChecklistItem(),
+                activeUpdatedAt = System.currentTimeMillis()
+            )
+        }
+    }
+
+    fun toggleChecklistItem(id: String) {
+        _uiState.update { state ->
+            state.copy(
+                activeChecklist = state.activeChecklist.map { item ->
+                    if (item.id == id) item.copy(isDone = !item.isDone) else item
+                },
+                activeUpdatedAt = System.currentTimeMillis()
+            )
+        }
+        persistActiveNoteNow()
+    }
+
+    fun updateChecklistItemText(id: String, text: String) {
+        _uiState.update { state ->
+            state.copy(
+                activeChecklist = state.activeChecklist.map { item ->
+                    if (item.id == id) item.copy(text = text) else item
+                },
+                activeUpdatedAt = System.currentTimeMillis(),
+                isSaving = true
+            )
+        }
+        scheduleDebouncedSave()
+    }
+
+    fun removeChecklistItem(id: String) {
+        _uiState.update { state ->
+            state.copy(
+                activeChecklist = state.activeChecklist.filterNot { it.id == id },
+                activeUpdatedAt = System.currentTimeMillis()
+            )
+        }
+        persistActiveNoteNow()
+    }
+
     fun selectTool(tool: DrawingTool) {
         _uiState.update { state ->
-            val color = if (tool == DrawingTool.HIGHLIGHTER && state.selectedColor == InkColorPalette.first()) {
+            val defaultInk = if (state.activePageColor.isDark) Color.White else Color(0xFF111827)
+            val color = if (tool == DrawingTool.HIGHLIGHTER && (state.selectedColor == Color(0xFF111827) || state.selectedColor == Color.White)) {
                 InkColorPalette.last()
             } else if (tool != DrawingTool.HIGHLIGHTER && tool != DrawingTool.ERASER && state.selectedColor == InkColorPalette.last()) {
-                InkColorPalette.first()
+                defaultInk
             } else {
                 state.selectedColor
             }
@@ -374,6 +474,9 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
             id = id,
             title = state.activeTitle,
             bodyText = state.activeBodyText,
+            pageTemplate = state.activePageTemplate,
+            pageColor = state.activePageColor,
+            checklist = state.activeChecklist,
             isPinned = state.activeIsPinned,
             createdAt = state.activeCreatedAt,
             updatedAt = state.activeUpdatedAt,
@@ -391,7 +494,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun persistActiveNoteNow() {
         val doc = currentDocumentSnapshot() ?: return
-        if (doc.title.isBlank() && doc.bodyText.isBlank() && doc.strokes.isEmpty() && isNewUnsavedNote) {
+        if (doc.isEffectivelyEmpty && isNewUnsavedNote) {
             _uiState.update { it.copy(isSaving = false) }
             return
         }

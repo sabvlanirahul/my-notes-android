@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -138,7 +140,8 @@ fun NotesListScreen(
                 EmptyNotesState(
                     hasSearch = uiState.searchQuery.isNotBlank(),
                     onCreateDraw = { onCreateNote(EditorMode.DRAW) },
-                    onCreateText = { onCreateNote(EditorMode.TEXT) }
+                    onCreateText = { onCreateNote(EditorMode.TEXT) },
+                    onCreateChecklist = { onCreateNote(EditorMode.CHECKLIST) }
                 )
             } else {
                 LazyVerticalGrid(
@@ -217,6 +220,7 @@ private fun SectionHeader(title: String) {
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun NoteCard(
     note: NoteSummary,
@@ -224,14 +228,27 @@ private fun NoteCard(
     onTogglePin: () -> Unit,
     onDeleteRequest: () -> Unit
 ) {
+    val cardBg = note.pageColor.color
+    val titleColor = note.pageColor.contentColor
+    val mutedColor = note.pageColor.mutedContentColor
+    val chipBg = if (note.pageColor.isDark) {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+    } else {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+    }
+    val chipFg = if (note.pageColor.isDark) {
+        titleColor
+    } else {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    }
+
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp,
+        color = cardBg,
         shadowElevation = 2.dp,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
     ) {
@@ -248,6 +265,7 @@ private fun NoteCard(
                     text = note.displayTitle,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
+                    color = titleColor,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
@@ -255,7 +273,7 @@ private fun NoteCard(
                 Icon(
                     imageVector = NoteIcons.Pin,
                     contentDescription = if (note.isPinned) "Unpin" else "Pin",
-                    tint = if (note.isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                    tint = if (note.isPinned) MaterialTheme.colorScheme.primary else mutedColor.copy(alpha = 0.55f),
                     modifier = Modifier
                         .padding(start = 4.dp)
                         .size(18.dp)
@@ -267,33 +285,48 @@ private fun NoteCard(
                 Text(
                     text = note.bodyText.trim(),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = mutedColor,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
-            if (note.strokeCount > 0) {
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+            if (note.strokeCount > 0 || note.checklistTotal > 0) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = NoteIcons.Pen,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(12.dp)
-                        )
-                        Text(
-                            text = "${note.strokeCount} ${if (note.strokeCount == 1) "stroke" else "strokes"}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
+                    if (note.strokeCount > 0) {
+                        Surface(shape = RoundedCornerShape(50), color = chipBg) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(NoteIcons.Pen, null, tint = chipFg, modifier = Modifier.size(11.dp))
+                                Text(
+                                    text = "${note.strokeCount}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = chipFg
+                                )
+                            }
+                        }
+                    }
+                    if (note.checklistTotal > 0) {
+                        Surface(shape = RoundedCornerShape(50), color = chipBg) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(NoteIcons.Checklist, null, tint = chipFg, modifier = Modifier.size(11.dp))
+                                Text(
+                                    text = "${note.checklistDone}/${note.checklistTotal}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = chipFg
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -308,12 +341,12 @@ private fun NoteCard(
                 Text(
                     text = formatNoteDate(note.updatedAt),
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = mutedColor
                 )
                 Icon(
                     imageVector = NoteIcons.Trash,
                     contentDescription = "Delete note",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                    tint = mutedColor.copy(alpha = 0.75f),
                     modifier = Modifier
                         .size(17.dp)
                         .clickable(onClick = onDeleteRequest)
@@ -327,12 +360,13 @@ private fun NoteCard(
 private fun EmptyNotesState(
     hasSearch: Boolean,
     onCreateDraw: () -> Unit,
-    onCreateText: () -> Unit
+    onCreateText: () -> Unit,
+    onCreateChecklist: () -> Unit
 ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(32.dp),
+            .padding(28.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -361,48 +395,45 @@ private fun EmptyNotesState(
             text = if (hasSearch) {
                 "Try searching for a different word."
             } else {
-                "Create a handwritten sketch with Jetpack Ink or a typed note."
+                "Start a sketch with Jetpack Ink, a typed note, or a checklist."
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         if (!hasSearch) {
             Spacer(modifier = Modifier.height(20.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .clickable(onClick = onCreateDraw)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(NoteIcons.Pen, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(16.dp))
-                        Text("Sketch", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelLarge)
-                    }
-                }
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .clickable(onClick = onCreateText)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(NoteIcons.TextTool, null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(16.dp))
-                        Text("Text note", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge)
-                    }
-                }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                QuickChip("Sketch", NoteIcons.Pen, true, onCreateDraw)
+                QuickChip("Text", NoteIcons.TextTool, false, onCreateText)
+                QuickChip("List", NoteIcons.Checklist, false, onCreateChecklist)
             }
+        }
+    }
+}
+
+@Composable
+private fun QuickChip(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    primary: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = if (primary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+        border = if (primary) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+    ) {
+        val fg = if (primary) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(icon, null, tint = fg, modifier = Modifier.size(15.dp))
+            Text(label, color = fg, style = MaterialTheme.typography.labelLarge)
         }
     }
 }

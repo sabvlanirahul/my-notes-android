@@ -1,18 +1,52 @@
 package com.mynotes.app.data
 
+import androidx.compose.ui.graphics.Color
 import androidx.ink.strokes.Stroke
 import java.util.UUID
 
 enum class EditorMode {
     DRAW,
-    TEXT
+    TEXT,
+    CHECKLIST
 }
+
+enum class PageTemplate(val label: String) {
+    PLAIN("Plain"),
+    LINED("Lined"),
+    GRID("Grid"),
+    DOTTED("Dotted")
+}
+
+enum class PageColor(val label: String, val hex: Long, val isDark: Boolean = false) {
+    WHITE("White", 0xFFFFFFFF),
+    CREAM("Cream", 0xFFFDF8E7),
+    SKY("Sky", 0xFFEEF6FF),
+    MINT("Mint", 0xFFEEFAF2),
+    BLUSH("Blush", 0xFFFDF1F4),
+    DARK("Dark", 0xFF141A24, isDark = true);
+
+    val color: Color get() = Color(hex)
+    val contentColor: Color get() = if (isDark) Color(0xFFF3F4F6) else Color(0xFF111827)
+    val mutedContentColor: Color get() = if (isDark) Color(0xFF94A3B8) else Color(0xFF6B7280)
+    val lineColor: Color get() = if (isDark) Color(0x2E94A3B8) else Color(0x242563EB)
+    val dotColor: Color get() = if (isDark) Color(0x4794A3B8) else Color(0x33111827)
+}
+
+data class ChecklistItem(
+    val id: String = UUID.randomUUID().toString(),
+    val text: String = "",
+    val isDone: Boolean = false
+)
 
 data class NoteSummary(
     val id: String = UUID.randomUUID().toString(),
     val title: String = "",
     val bodyText: String = "",
     val strokeCount: Int = 0,
+    val checklistTotal: Int = 0,
+    val checklistDone: Int = 0,
+    val pageTemplate: PageTemplate = PageTemplate.PLAIN,
+    val pageColor: PageColor = PageColor.WHITE,
     val isPinned: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
@@ -22,29 +56,43 @@ data class NoteSummary(
             val firstLine = bodyText.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
             when {
                 !firstLine.isNullOrEmpty() -> firstLine.take(48)
+                checklistTotal > 0 -> "Checklist"
                 strokeCount > 0 -> "Handwritten note"
                 else -> "Untitled note"
             }
         }
 
     val isEffectivelyEmpty: Boolean
-        get() = title.isBlank() && bodyText.isBlank() && strokeCount == 0
+        get() = title.isBlank() && bodyText.isBlank() && strokeCount == 0 && checklistTotal == 0
 }
 
 data class NoteDocument(
     val id: String = UUID.randomUUID().toString(),
     val title: String = "",
     val bodyText: String = "",
+    val pageTemplate: PageTemplate = PageTemplate.PLAIN,
+    val pageColor: PageColor = PageColor.WHITE,
+    val checklist: List<ChecklistItem> = emptyList(),
     val isPinned: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     val strokes: List<Stroke> = emptyList()
 ) {
+    val isEffectivelyEmpty: Boolean
+        get() = title.isBlank() &&
+            bodyText.isBlank() &&
+            strokes.isEmpty() &&
+            checklist.all { it.text.isBlank() }
+
     fun toSummary(): NoteSummary = NoteSummary(
         id = id,
         title = title,
         bodyText = bodyText,
         strokeCount = strokes.size,
+        checklistTotal = checklist.size,
+        checklistDone = checklist.count { it.isDone },
+        pageTemplate = pageTemplate,
+        pageColor = pageColor,
         isPinned = isPinned,
         createdAt = createdAt,
         updatedAt = updatedAt

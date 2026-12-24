@@ -2,7 +2,6 @@ package com.mynotes.app.ui
 
 import android.graphics.Matrix
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,7 +15,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.toRect
 import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.withSaveLayer
@@ -27,11 +25,11 @@ import androidx.ink.brush.Brush
 import androidx.ink.brush.StockBrushes
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import androidx.ink.strokes.Stroke
+import com.mynotes.app.data.PageColor
+import com.mynotes.app.data.PageTemplate
 
 /**
- * Flicker-free two-layer Jetpack Ink drawing surface:
- * - Dry layer: Compose Canvas drawing completed immutable [Stroke] objects via [CanvasStrokeRenderer].
- * - Wet layer: Low-latency [InProgressStrokes] (swapped out during eraser mode so gestures never conflict).
+ * Flicker-free Jetpack Ink drawing surface layered over customizable paper templates & tints.
  */
 @Composable
 fun DrawingSurface(
@@ -43,15 +41,16 @@ fun DrawingSurface(
     onEraseStart: () -> Unit,
     onErase: (Float, Float) -> Unit,
     onEraseEnd: () -> Unit,
+    pageTemplate: PageTemplate = PageTemplate.PLAIN,
+    pageColor: PageColor = PageColor.WHITE,
     modifier: Modifier = Modifier
 ) {
     val renderer = remember { CanvasStrokeRenderer.create() }
     val identityMatrix = remember { Matrix() }
     val multiplyPaint = remember { Paint().apply { blendMode = BlendMode.Multiply } }
+    val screenPaint = remember { Paint().apply { blendMode = BlendMode.SrcOver } }
     val highlighterFamily = remember { StockBrushes.highlighter() }
 
-    // Synchronous Snapshot State handoff prevents a 1-frame wet-to-dry flicker
-    // while StateFlow delivers the updated stroke list on the next frame.
     var pendingStrokes by remember { mutableStateOf<List<Stroke>>(emptyList()) }
     SideEffect {
         if (pendingStrokes.isNotEmpty()) {
@@ -75,11 +74,14 @@ fun DrawingSurface(
     val currentOnErase by rememberUpdatedState(onErase)
     val currentOnEraseEnd by rememberUpdatedState(onEraseEnd)
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(Color.White)
-    ) {
+    Box(modifier = modifier.fillMaxSize()) {
+        // Layer 0: Paper template & page tint
+        PaperBackground(
+            template = pageTemplate,
+            pageColor = pageColor,
+            modifier = Modifier.fillMaxSize()
+        )
+
         // Layer 1: Dry ink
         Canvas(modifier = Modifier.fillMaxSize()) {
             val nativeCanvas = drawContext.canvas.nativeCanvas
@@ -87,7 +89,8 @@ fun DrawingSurface(
             strokesToDraw.forEach { stroke ->
                 val isHighlighter = stroke.brush.family == highlighterFamily
                 if (isHighlighter) {
-                    drawContext.canvas.withSaveLayer(bounds, multiplyPaint) {
+                    val paint = if (pageColor.isDark) screenPaint else multiplyPaint
+                    drawContext.canvas.withSaveLayer(bounds, paint) {
                         nativeCanvas.withSave {
                             renderer.draw(
                                 canvas = this,
