@@ -13,8 +13,8 @@ android {
         // Jetpack Ink requires API 26+ (Android 8.0)
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
     }
 
     // Use a fixed debug keystore so every CI build signs with the exact same key,
@@ -72,12 +72,17 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     debugImplementation(libs.androidx.compose.ui.tooling)
 
-    // Jetpack Ink (ready for upcoming drawing/handwriting steps)
+    // Jetpack Ink 1.0.0 (core + Compose + low-latency motion prediction)
+    implementation(libs.androidx.ink.authoring)
+    implementation(libs.androidx.ink.authoring.android)
+    implementation(libs.androidx.ink.authoring.compose)
+    implementation(libs.androidx.ink.brush)
+    implementation(libs.androidx.ink.brush.compose)
+    implementation(libs.androidx.ink.geometry)
+    implementation(libs.androidx.ink.geometry.compose)
     implementation(libs.androidx.ink.nativeloader)
     implementation(libs.androidx.ink.rendering)
-    implementation(libs.androidx.ink.strokes)
-    implementation(libs.androidx.ink.authoring.compose)
-    implementation(libs.androidx.ink.brush.compose)
-    implementation(libs.androidx.ink.geometry.compose)
     implementation(libs.androidx.ink.storage)
+    implementation(libs.androidx.ink.strokes)
+    implementation(libs.androidx.input.motionprediction)
 }
