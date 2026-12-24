@@ -8,6 +8,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -34,6 +36,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -45,6 +48,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -52,6 +56,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mynotes.app.ui.icons.NoteIcons
@@ -92,8 +97,11 @@ fun FloatingPenPopover(
                 onClose = onClose
             )
         } else {
+            var selectedCategory by remember(uiState.activePenStyle) {
+                mutableStateOf(uiState.activePenStyle.category)
+            }
             Column(modifier = Modifier.padding(bottom = 14.dp)) {
-                // Header row: Star favorite (left), Collapse & Close (right)
+                // Header row: Star favorite + Active style title & hint (left), Collapse & Close (right)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -101,7 +109,10 @@ fun FloatingPenPopover(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
                         IconButton(
                             onClick = onToggleFavorite,
                             modifier = Modifier.size(34.dp)
@@ -113,17 +124,31 @@ fun FloatingPenPopover(
                                 modifier = Modifier.size(21.dp)
                             )
                         }
-                        Text(
-                            text = if (uiState.activeTool == DrawingTool.HIGHLIGHTER) {
-                                "Highlighter"
-                            } else {
-                                uiState.activePenStyle.label
-                            },
-                            style = MaterialTheme.typography.labelLarge,
-                            color = Color(0xFF374151),
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(start = 4.dp)
-                        )
+                        Column(modifier = Modifier.padding(start = 4.dp)) {
+                            Text(
+                                text = if (uiState.activeTool == DrawingTool.HIGHLIGHTER) {
+                                    "Highlighter"
+                                } else {
+                                    uiState.activePenStyle.label
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color(0xFF1F2937),
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (uiState.activeTool == DrawingTool.HIGHLIGHTER) {
+                                    "Flat chisel multiply"
+                                } else {
+                                    uiState.activePenStyle.subtitle
+                                },
+                                fontSize = 10.sp,
+                                color = Color(0xFF6B7280),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -158,17 +183,52 @@ fun FloatingPenPopover(
                     }
                 }
 
-                // 5 Illustrated Pens standing on a shelf line
+                // Samsung Notes–style Pen / Pencil & Art tabs + horizontally scrollable shelf
                 if (uiState.activeTool != DrawingTool.HIGHLIGHTER) {
+                    Spacer(modifier = Modifier.height(6.dp))
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(104.dp)
-                            .padding(horizontal = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
+                            .padding(horizontal = 14.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color(0xFFECEEF2))
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        PenCategory.entries.forEach { category ->
+                            val isTabSelected = category == selectedCategory
+                            val count = PenStyle.entries.count { it.category == category }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(26.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(if (isTabSelected) Color.White else Color.Transparent)
+                                    .clickable { selectedCategory = category },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "${category.label} ($count)",
+                                    fontSize = 11.sp,
+                                    fontWeight = if (isTabSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (isTabSelected) Color(0xFF111827) else Color(0xFF6B7280),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+
+                    val shelfStyles = PenStyle.entries.filter { it.category == selectedCategory }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(114.dp)
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.Bottom
                     ) {
-                        PenStyle.entries.forEach { style ->
+                        shelfStyles.forEach { style ->
                             val isSelected = style == uiState.activePenStyle
                             val tint = if (isSelected) uiState.selectedColor else style.defaultColor
                             IllustratedPenItem(
@@ -225,6 +285,7 @@ fun FloatingPenPopover(
                     ) {
                         StrokeTexturePill(
                             texture = StrokeTexture.SOLID,
+                            penStyle = uiState.activePenStyle,
                             inkColor = uiState.currentColor,
                             selected = uiState.strokeTexture == StrokeTexture.SOLID,
                             onClick = { onSelectTexture(StrokeTexture.SOLID) },
@@ -232,6 +293,7 @@ fun FloatingPenPopover(
                         )
                         StrokeTexturePill(
                             texture = StrokeTexture.SOFT,
+                            penStyle = uiState.activePenStyle,
                             inkColor = uiState.currentColor,
                             selected = uiState.strokeTexture == StrokeTexture.SOFT,
                             onClick = { onSelectTexture(StrokeTexture.SOFT) },
@@ -397,47 +459,85 @@ private fun IllustratedPenItem(
     onClick: () -> Unit
 ) {
     val liftY by animateDpAsState(
-        targetValue = if (selected) 0.dp else 14.dp,
+        targetValue = if (selected) 0.dp else 11.dp,
         label = "penLift"
     )
-    Box(
+    val shortLabel = when (style) {
+        PenStyle.FOUNTAIN -> "Fountain"
+        PenStyle.CALLIGRAPHY -> "Callig."
+        PenStyle.BALLPOINT -> "Ballpt"
+        PenStyle.GEL -> "Gel"
+        PenStyle.FINELINER -> "Fine"
+        PenStyle.MARKER -> "Marker"
+        PenStyle.DASHED -> "Dashed"
+        PenStyle.PENCIL -> "Pencil"
+        PenStyle.SKETCH_PENCIL -> "2B"
+        PenStyle.CRAYON -> "Crayon"
+        PenStyle.CHARCOAL -> "Charcoal"
+        PenStyle.BRUSH -> "Brush"
+        PenStyle.WATERCOLOR -> "Water"
+        PenStyle.NEON -> "Neon"
+    }
+    Column(
         modifier = Modifier
-            .width(50.dp)
-            .height(98.dp)
+            .width(46.dp)
+            .height(108.dp)
             .clickable(onClick = onClick),
-        contentAlignment = Alignment.BottomCenter
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Bottom
     ) {
         Canvas(
             modifier = Modifier
-                .width(48.dp)
-                .height(96.dp)
+                .width(44.dp)
+                .height(86.dp)
                 .offset(y = liftY)
         ) {
             val w = size.width
             val h = size.height
             val cx = w / 2f
 
-            // Cute curly ink squiggle drawn above the active pen tip (like Samsung Notes!)
+            // Active curly ink squiggle drawn above the selected pen/pencil tip
             if (selected) {
                 val loop = Path().apply {
                     moveTo(cx, h * 0.25f)
-                    cubicTo(cx + 2f, h * 0.14f, cx + 14f, h * 0.12f, cx + 13f, h * 0.18f)
-                    cubicTo(cx + 12f, h * 0.23f, cx + 5f, h * 0.21f, cx + 7f, h * 0.15f)
-                    cubicTo(cx + 10f, h * 0.08f, cx + 19f, h * 0.10f, cx + 21f, h * 0.14f)
+                    cubicTo(cx + 2f, h * 0.14f, cx + 13f, h * 0.12f, cx + 12f, h * 0.18f)
+                    cubicTo(cx + 11f, h * 0.23f, cx + 5f, h * 0.21f, cx + 7f, h * 0.15f)
+                    cubicTo(cx + 9f, h * 0.08f, cx + 17f, h * 0.10f, cx + 19f, h * 0.14f)
                 }
-                drawPath(
-                    path = loop,
-                    color = accentColor,
-                    style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                )
+                when (style) {
+                    PenStyle.DASHED -> drawPath(
+                        path = loop,
+                        color = accentColor,
+                        style = Stroke(
+                            width = 2.dp.toPx(),
+                            cap = StrokeCap.Round,
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 5f))
+                        )
+                    )
+                    PenStyle.NEON -> {
+                        drawPath(
+                            path = loop,
+                            color = accentColor.copy(alpha = 0.34f),
+                            style = Stroke(width = 5.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        )
+                        drawPath(
+                            path = loop,
+                            color = accentColor,
+                            style = Stroke(width = 2.1.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        )
+                    }
+                    else -> drawPath(
+                        path = loop,
+                        color = accentColor,
+                        style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                }
             }
 
             when (style) {
                 PenStyle.FOUNTAIN -> {
-                    // White body + colored band
                     drawRect(Color(0xFFF3F4F6), topLeft = Offset(cx - 8f, h * 0.56f), size = Size(16f, h * 0.44f))
                     drawRect(accentColor, topLeft = Offset(cx - 8f, h * 0.56f), size = Size(16f, h * 0.14f))
-                    // Sleek tapered fountain nib
                     val nib = Path().apply {
                         moveTo(cx, h * 0.28f)
                         lineTo(cx - 8f, h * 0.56f)
@@ -452,8 +552,8 @@ private fun IllustratedPenItem(
                     drawRect(Color(0xFFF3F4F6), topLeft = Offset(cx - 9f, h * 0.55f), size = Size(18f, h * 0.45f))
                     drawRect(accentColor, topLeft = Offset(cx - 9f, h * 0.55f), size = Size(18f, h * 0.13f))
                     val nib = Path().apply {
-                        moveTo(cx - 3f, h * 0.27f)
-                        lineTo(cx + 3f, h * 0.27f)
+                        moveTo(cx - 3.5f, h * 0.27f)
+                        lineTo(cx + 3.5f, h * 0.27f)
                         lineTo(cx + 9f, h * 0.55f)
                         lineTo(cx - 9f, h * 0.55f)
                         close()
@@ -483,36 +583,164 @@ private fun IllustratedPenItem(
                     drawPath(tip, color = accentColor)
                 }
 
+                PenStyle.GEL -> {
+                    // Glossy translucent gel barrel with ink tube inside
+                    drawRoundRect(
+                        color = accentColor.copy(alpha = 0.22f),
+                        topLeft = Offset(cx - 9f, h * 0.52f),
+                        size = Size(18f, h * 0.48f),
+                        cornerRadius = CornerRadius(4f, 4f)
+                    )
+                    drawRect(accentColor, topLeft = Offset(cx - 3f, h * 0.52f), size = Size(6f, h * 0.48f))
+                    drawRect(Color.White.copy(alpha = 0.65f), topLeft = Offset(cx - 6.5f, h * 0.54f), size = Size(2.2f, h * 0.42f))
+                    val grip = Path().apply {
+                        moveTo(cx - 4f, h * 0.33f)
+                        lineTo(cx + 4f, h * 0.33f)
+                        lineTo(cx + 9f, h * 0.52f)
+                        lineTo(cx - 9f, h * 0.52f)
+                        close()
+                    }
+                    drawPath(grip, color = Color(0xFFE2E8F0))
+                    drawCircle(color = accentColor, radius = 4.2f, center = Offset(cx, h * 0.29f))
+                }
+
+                PenStyle.FINELINER -> {
+                    // Slim matte technical liner with needle metal collar
+                    drawRect(Color(0xFF334155), topLeft = Offset(cx - 6.5f, h * 0.54f), size = Size(13f, h * 0.46f))
+                    drawRect(accentColor, topLeft = Offset(cx - 6.5f, h * 0.54f), size = Size(13f, h * 0.14f))
+                    drawRect(Color(0xFFCBD5E1), topLeft = Offset(cx - 3.5f, h * 0.38f), size = Size(7f, h * 0.16f))
+                    drawRect(Color(0xFF94A3B8), topLeft = Offset(cx - 1.5f, h * 0.26f), size = Size(3f, h * 0.12f))
+                    drawCircle(accentColor, radius = 1.6f, center = Offset(cx, h * 0.25f))
+                }
+
+                PenStyle.MARKER -> {
+                    // Bold broad felt-tip chisel marker
+                    drawRect(Color(0xFFF3F4F6), topLeft = Offset(cx - 11.5f, h * 0.58f), size = Size(23f, h * 0.42f))
+                    drawRect(accentColor, topLeft = Offset(cx - 11.5f, h * 0.50f), size = Size(23f, h * 0.16f))
+                    val felt = Path().apply {
+                        moveTo(cx - 6f, h * 0.31f)
+                        lineTo(cx + 6f, h * 0.25f)
+                        lineTo(cx + 7.5f, h * 0.50f)
+                        lineTo(cx - 7.5f, h * 0.50f)
+                        close()
+                    }
+                    drawPath(felt, color = accentColor)
+                }
+
+                PenStyle.DASHED -> {
+                    drawRect(Color(0xFFF3F4F6), topLeft = Offset(cx - 8.5f, h * 0.56f), size = Size(17f, h * 0.44f))
+                    // Dashed stripes along barrel
+                    drawLine(
+                        color = accentColor,
+                        start = Offset(cx - 8.5f, h * 0.64f),
+                        end = Offset(cx + 8.5f, h * 0.64f),
+                        strokeWidth = 3.5f,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.5f, 3.5f))
+                    )
+                    drawLine(
+                        color = accentColor.copy(alpha = 0.6f),
+                        start = Offset(cx - 8.5f, h * 0.74f),
+                        end = Offset(cx + 8.5f, h * 0.74f),
+                        strokeWidth = 2.5f,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.5f, 3.5f))
+                    )
+                    val cone = Path().apply {
+                        moveTo(cx, h * 0.27f)
+                        lineTo(cx - 8.5f, h * 0.56f)
+                        lineTo(cx + 8.5f, h * 0.56f)
+                        close()
+                    }
+                    drawPath(cone, color = Color(0xFFE5E7EB))
+                    drawCircle(accentColor, radius = 3.2f, center = Offset(cx, h * 0.27f))
+                }
+
                 PenStyle.PENCIL -> {
-                    // Faceted wood pencil body
-                    drawRect(accentColor, topLeft = Offset(cx - 11f, h * 0.48f), size = Size(22f, h * 0.52f))
-                    drawRect(accentColor.copy(alpha = 0.72f), topLeft = Offset(cx - 4f, h * 0.48f), size = Size(8f, h * 0.52f))
-                    // Sharpened wood cone
+                    drawRect(accentColor, topLeft = Offset(cx - 10f, h * 0.48f), size = Size(20f, h * 0.52f))
+                    drawRect(accentColor.copy(alpha = 0.72f), topLeft = Offset(cx - 3.5f, h * 0.48f), size = Size(7f, h * 0.52f))
                     val wood = Path().apply {
                         moveTo(cx, h * 0.24f)
-                        lineTo(cx - 11f, h * 0.48f)
-                        lineTo(cx + 11f, h * 0.48f)
+                        lineTo(cx - 10f, h * 0.48f)
+                        lineTo(cx + 10f, h * 0.48f)
                         close()
                     }
                     drawPath(wood, color = Color(0xFFEAD7BF))
-                    // Colored lead tip
                     val lead = Path().apply {
                         moveTo(cx, h * 0.24f)
-                        lineTo(cx - 4.2f, h * 0.33f)
-                        lineTo(cx + 4.2f, h * 0.33f)
+                        lineTo(cx - 4f, h * 0.33f)
+                        lineTo(cx + 4f, h * 0.33f)
                         close()
                     }
                     drawPath(lead, color = accentColor)
                 }
 
+                PenStyle.SKETCH_PENCIL -> {
+                    // Wide dark artist 2B shading pencil with thick flat chisel lead
+                    drawRect(Color(0xFF334155), topLeft = Offset(cx - 11.5f, h * 0.50f), size = Size(23f, h * 0.50f))
+                    drawRect(Color(0xFF475569), topLeft = Offset(cx - 4f, h * 0.50f), size = Size(8f, h * 0.50f))
+                    drawRect(accentColor, topLeft = Offset(cx - 11.5f, h * 0.60f), size = Size(23f, h * 0.08f))
+                    val wood = Path().apply {
+                        moveTo(cx - 4.5f, h * 0.28f)
+                        lineTo(cx + 4.5f, h * 0.25f)
+                        lineTo(cx + 11.5f, h * 0.50f)
+                        lineTo(cx - 11.5f, h * 0.50f)
+                        close()
+                    }
+                    drawPath(wood, color = Color(0xFFDCC2A0))
+                    val flatLead = Path().apply {
+                        moveTo(cx - 4.5f, h * 0.28f)
+                        lineTo(cx + 4.5f, h * 0.25f)
+                        lineTo(cx + 6.5f, h * 0.36f)
+                        lineTo(cx - 6.5f, h * 0.36f)
+                        close()
+                    }
+                    drawPath(flatLead, color = accentColor)
+                }
+
+                PenStyle.CRAYON -> {
+                    // Chubby paper-wrapped wax crayon
+                    drawRect(accentColor, topLeft = Offset(cx - 11.5f, h * 0.50f), size = Size(23f, h * 0.50f))
+                    // Paper wrapper band
+                    drawRect(Color(0xFFFFF7ED), topLeft = Offset(cx - 11.5f, h * 0.58f), size = Size(23f, h * 0.28f))
+                    drawLine(Color(0xFF1F2937).copy(alpha = 0.65f), Offset(cx - 11.5f, h * 0.64f), Offset(cx + 11.5f, h * 0.64f), strokeWidth = 2.2f)
+                    drawLine(Color(0xFF1F2937).copy(alpha = 0.65f), Offset(cx - 11.5f, h * 0.80f), Offset(cx + 11.5f, h * 0.80f), strokeWidth = 2.2f)
+                    val cone = Path().apply {
+                        moveTo(cx - 3.5f, h * 0.28f)
+                        lineTo(cx + 3.5f, h * 0.28f)
+                        lineTo(cx + 11f, h * 0.50f)
+                        lineTo(cx - 11f, h * 0.50f)
+                        close()
+                    }
+                    drawPath(cone, color = accentColor.copy(alpha = 0.90f))
+                }
+
+                PenStyle.CHARCOAL -> {
+                    // Raw dusty matte charcoal stick with rough beveled top
+                    val stick = Path().apply {
+                        moveTo(cx - 9f, h * 0.33f)
+                        lineTo(cx + 9f, h * 0.27f)
+                        lineTo(cx + 10.5f, h * 1.0f)
+                        lineTo(cx - 10.5f, h * 1.0f)
+                        close()
+                    }
+                    drawPath(
+                        stick,
+                        brush = Brush.verticalGradient(
+                            colors = listOf(accentColor.copy(alpha = 0.72f), accentColor)
+                        )
+                    )
+                    // Paper sleeve grip
+                    drawRect(Color(0xFFF3F4F6), topLeft = Offset(cx - 10.5f, h * 0.66f), size = Size(21f, h * 0.34f))
+                    drawLine(Color(0x66FFFFFF), Offset(cx - 6f, h * 0.36f), Offset(cx - 4f, h * 0.60f), strokeWidth = 2.2f)
+                }
+
                 PenStyle.BRUSH -> {
-                    drawRect(Color(0xFFF3F4F6), topLeft = Offset(cx - 10f, h * 0.62f), size = Size(20f, h * 0.38f))
-                    drawRect(accentColor, topLeft = Offset(cx - 10f, h * 0.54f), size = Size(20f, h * 0.12f))
+                    drawRect(Color(0xFFF3F4F6), topLeft = Offset(cx - 9.5f, h * 0.62f), size = Size(19f, h * 0.38f))
+                    drawRect(accentColor, topLeft = Offset(cx - 9.5f, h * 0.54f), size = Size(19f, h * 0.12f))
                     val bristles = Path().apply {
                         moveTo(cx, h * 0.25f)
-                        cubicTo(cx + 11f, h * 0.39f, cx + 10f, h * 0.50f, cx + 9f, h * 0.55f)
-                        lineTo(cx - 9f, h * 0.55f)
-                        cubicTo(cx - 10f, h * 0.50f, cx - 11f, h * 0.39f, cx, h * 0.25f)
+                        cubicTo(cx + 10f, h * 0.39f, cx + 9.5f, h * 0.50f, cx + 8.5f, h * 0.55f)
+                        lineTo(cx - 8.5f, h * 0.55f)
+                        cubicTo(cx - 9.5f, h * 0.50f, cx - 10f, h * 0.39f, cx, h * 0.25f)
                         close()
                     }
                     drawPath(
@@ -522,8 +750,51 @@ private fun IllustratedPenItem(
                         )
                     )
                 }
+
+                PenStyle.WATERCOLOR -> {
+                    // Wide soft translucent wash brush with metallic ferrule
+                    drawRect(Color(0xFFE0F2FE), topLeft = Offset(cx - 9.5f, h * 0.64f), size = Size(19f, h * 0.36f))
+                    drawRect(Color(0xFF94A3B8), topLeft = Offset(cx - 9.5f, h * 0.52f), size = Size(19f, h * 0.12f))
+                    drawCircle(color = accentColor.copy(alpha = 0.20f), radius = 14f, center = Offset(cx, h * 0.36f))
+                    val tuft = Path().apply {
+                        moveTo(cx, h * 0.24f)
+                        cubicTo(cx + 12f, h * 0.34f, cx + 12f, h * 0.46f, cx + 8.5f, h * 0.52f)
+                        lineTo(cx - 8.5f, h * 0.52f)
+                        cubicTo(cx - 12f, h * 0.46f, cx - 12f, h * 0.34f, cx, h * 0.24f)
+                        close()
+                    }
+                    drawPath(
+                        tuft,
+                        brush = Brush.verticalGradient(
+                            colors = listOf(accentColor.copy(alpha = 0.42f), accentColor.copy(alpha = 0.90f))
+                        )
+                    )
+                }
+
+                PenStyle.NEON -> {
+                    // Sleek dark body with glowing aura bulb tip
+                    drawRect(Color(0xFF1F2937), topLeft = Offset(cx - 8.5f, h * 0.54f), size = Size(17f, h * 0.46f))
+                    drawRect(accentColor, topLeft = Offset(cx - 8.5f, h * 0.60f), size = Size(17f, h * 0.08f))
+                    drawCircle(color = accentColor.copy(alpha = 0.28f), radius = 14f, center = Offset(cx, h * 0.35f))
+                    val glowTip = Path().apply {
+                        moveTo(cx, h * 0.25f)
+                        lineTo(cx - 6.5f, h * 0.54f)
+                        lineTo(cx + 6.5f, h * 0.54f)
+                        close()
+                    }
+                    drawPath(glowTip, color = accentColor)
+                    drawCircle(color = Color.White, radius = 3.0f, center = Offset(cx, h * 0.31f))
+                }
             }
         }
+        Text(
+            text = shortLabel,
+            fontSize = 8.5.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) accentColor else Color(0xFF6B7280),
+            maxLines = 1,
+            modifier = Modifier.padding(bottom = 3.dp)
+        )
     }
 }
 
@@ -660,6 +931,7 @@ private fun NumberedStepSlider(
 @Composable
 private fun StrokeTexturePill(
     texture: StrokeTexture,
+    penStyle: PenStyle,
     inkColor: Color,
     selected: Boolean,
     onClick: () -> Unit,
@@ -676,28 +948,50 @@ private fun StrokeTexturePill(
     ) {
         Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
             val y = size.height / 2f
-            if (texture == StrokeTexture.SOLID) {
+            val dash = if (penStyle == PenStyle.DASHED) {
+                PathEffect.dashPathEffect(floatArrayOf(12f, 9f))
+            } else null
+
+            if (penStyle == PenStyle.NEON) {
+                drawLine(
+                    color = inkColor.copy(alpha = 0.28f),
+                    start = Offset(0f, y),
+                    end = Offset(size.width, y),
+                    strokeWidth = 11.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = inkColor,
+                    start = Offset(2f, y),
+                    end = Offset(size.width - 2f, y),
+                    strokeWidth = 4.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            } else if (texture == StrokeTexture.SOLID) {
                 drawLine(
                     color = Color(0xFF1F2937),
                     start = Offset(0f, y),
                     end = Offset(size.width, y),
                     strokeWidth = 5.dp.toPx(),
-                    cap = StrokeCap.Round
+                    cap = StrokeCap.Round,
+                    pathEffect = dash
                 )
             } else {
                 drawLine(
-                    color = inkColor.copy(alpha = 0.25f),
+                    color = inkColor.copy(alpha = 0.26f),
                     start = Offset(0f, y),
                     end = Offset(size.width, y),
                     strokeWidth = 8.dp.toPx(),
-                    cap = StrokeCap.Round
+                    cap = StrokeCap.Round,
+                    pathEffect = dash
                 )
                 drawLine(
                     color = Color(0xFF374151).copy(alpha = 0.65f),
                     start = Offset(2f, y),
                     end = Offset(size.width - 2f, y),
                     strokeWidth = 4.dp.toPx(),
-                    cap = StrokeCap.Round
+                    cap = StrokeCap.Round,
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(7f, 3f, 2f, 3f))
                 )
             }
         }

@@ -42,18 +42,37 @@ enum class DrawingTool(val label: String) {
     LASSO("Lasso")
 }
 
+enum class PenCategory(val label: String) {
+    PENS("Pens"),
+    PENCILS("Pencils & Art")
+}
+
 enum class PenStyle(
     val label: String,
+    val subtitle: String,
+    val category: PenCategory,
     val defaultThickness: Int,
     val defaultOpacity: Int,
     val defaultColor: Color,
     val defaultTexture: StrokeTexture
 ) {
-    FOUNTAIN("Fountain", defaultThickness = 18, defaultOpacity = 100, defaultColor = Color(0xFF1D4ED8), defaultTexture = StrokeTexture.SOLID),
-    CALLIGRAPHY("Calligraphy", defaultThickness = 26, defaultOpacity = 100, defaultColor = Color(0xFF132B3A), defaultTexture = StrokeTexture.SOLID),
-    BALLPOINT("Ballpoint", defaultThickness = 16, defaultOpacity = 100, defaultColor = Color(0xFFF59E0B), defaultTexture = StrokeTexture.SOLID),
-    PENCIL("Pencil", defaultThickness = 30, defaultOpacity = 74, defaultColor = Color(0xFFEF5350), defaultTexture = StrokeTexture.SOFT),
-    BRUSH("Brush", defaultThickness = 42, defaultOpacity = 82, defaultColor = Color(0xFF34C77B), defaultTexture = StrokeTexture.SOFT)
+    // Pen section (7 tools)
+    FOUNTAIN("Fountain", "Tapered ink nib", PenCategory.PENS, 18, 100, Color(0xFF1D4ED8), StrokeTexture.SOLID),
+    CALLIGRAPHY("Calligraphy", "Flat 42° chisel", PenCategory.PENS, 26, 100, Color(0xFF132B3A), StrokeTexture.SOLID),
+    BALLPOINT("Ballpoint", "Crisp uniform line", PenCategory.PENS, 16, 100, Color(0xFFF59E0B), StrokeTexture.SOLID),
+    GEL("Gel Pen", "Silky rich ink", PenCategory.PENS, 22, 100, Color(0xFF2563EB), StrokeTexture.SOLID),
+    FINELINER("Fineliner", "Ultra-fine tech tip", PenCategory.PENS, 14, 100, Color(0xFF334155), StrokeTexture.SOLID),
+    MARKER("Marker", "Broad felt chisel", PenCategory.PENS, 36, 95, Color(0xFF0EA5E9), StrokeTexture.SOLID),
+    DASHED("Dashed", "Diagram dashed line", PenCategory.PENS, 20, 100, Color(0xFF7C3AED), StrokeTexture.SOLID),
+
+    // Pencil & Art section (7 tools)
+    PENCIL("Pencil", "Graphite tooth", PenCategory.PENCILS, 30, 76, Color(0xFFEF5350), StrokeTexture.SOFT),
+    SKETCH_PENCIL("2B Sketch", "Wide shading lead", PenCategory.PENCILS, 38, 70, Color(0xFF475569), StrokeTexture.SOFT),
+    CRAYON("Crayon", "Heavy wax grain", PenCategory.PENCILS, 44, 86, Color(0xFFEA580C), StrokeTexture.SOFT),
+    CHARCOAL("Charcoal", "Smudged dusty stick", PenCategory.PENCILS, 48, 72, Color(0xFF1F2937), StrokeTexture.SOFT),
+    BRUSH("Brush", "Expressive bristle", PenCategory.PENCILS, 42, 84, Color(0xFF34C77B), StrokeTexture.SOFT),
+    WATERCOLOR("Watercolor", "Soft wet-edge wash", PenCategory.PENCILS, 54, 68, Color(0xFF06B6D4), StrokeTexture.SOFT),
+    NEON("Neon Glow", "Two-coat glow aura", PenCategory.PENCILS, 34, 100, Color(0xFFEC4899), StrokeTexture.SOLID)
 }
 
 enum class StrokeTexture(val label: String) {
