@@ -705,6 +705,107 @@ object NoteIcons {
         }
     }
 
+    val ViewVertical: ImageVector by lazy {
+        strokeIcon("ViewVertical") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(6f, 3.5f)
+                horizontalLineTo(18f)
+                verticalLineTo(10f)
+                horizontalLineTo(6f)
+                close()
+                moveTo(6f, 14f)
+                horizontalLineTo(18f)
+                verticalLineTo(20.5f)
+                horizontalLineTo(6f)
+                close()
+            }
+        }
+    }
+
+    val ViewHorizontal: ImageVector by lazy {
+        strokeIcon("ViewHorizontal") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(3.5f, 5.5f)
+                horizontalLineTo(10.5f)
+                verticalLineTo(18.5f)
+                horizontalLineTo(3.5f)
+                close()
+                moveTo(13.5f, 5.5f)
+                horizontalLineTo(20.5f)
+                verticalLineTo(18.5f)
+                horizontalLineTo(13.5f)
+                close()
+            }
+        }
+    }
+
+    val ArrowUp: ImageVector by lazy {
+        strokeIcon("ArrowUp") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2.2f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(6f, 14.5f)
+                lineTo(12f, 8.5f)
+                lineTo(18f, 14.5f)
+            }
+        }
+    }
+
+    val ArrowDown: ImageVector by lazy {
+        strokeIcon("ArrowDown") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2.2f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(6f, 9.5f)
+                lineTo(12f, 15.5f)
+                lineTo(18f, 9.5f)
+            }
+        }
+    }
+
+    val ScrollPages: ImageVector by lazy {
+        strokeIcon("ScrollPages") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(7f, 4f)
+                horizontalLineTo(17f)
+                verticalLineTo(9f)
+                horizontalLineTo(7f)
+                close()
+                moveTo(7f, 11.5f)
+                horizontalLineTo(17f)
+                verticalLineTo(16.5f)
+                horizontalLineTo(7f)
+                close()
+                moveTo(12f, 18.5f)
+                verticalLineTo(21.5f)
+                moveTo(9.5f, 19.5f)
+                lineTo(12f, 21.5f)
+                lineTo(14.5f, 19.5f)
+            }
+        }
+    }
+
     private fun strokeIcon(name: String, block: ImageVector.Builder.() -> Unit): ImageVector {
         return ImageVector.Builder(
             name = name,

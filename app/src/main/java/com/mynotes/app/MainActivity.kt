@@ -78,14 +78,17 @@ import com.mynotes.app.data.ChecklistItem
 import com.mynotes.app.data.EditorMode
 import com.mynotes.app.data.PageColor
 import com.mynotes.app.data.PageTemplate
+import com.mynotes.app.data.PdfViewMode
 import com.mynotes.app.ui.CustomColorPickerDialog
 import com.mynotes.app.ui.DrawingSurface
 import com.mynotes.app.ui.DrawingTool
 import com.mynotes.app.ui.FloatingPenPopover
+import com.mynotes.app.ui.HorizontalPdfPagerViewer
 import com.mynotes.app.ui.NotesListScreen
 import com.mynotes.app.ui.NotesUiState
 import com.mynotes.app.ui.NotesViewModel
 import com.mynotes.app.ui.PaperBackground
+import com.mynotes.app.ui.VerticalPdfScrollViewer
 import com.mynotes.app.ui.icons.NoteIcons
 import com.mynotes.app.ui.theme.MyNotesTheme
 
@@ -412,6 +415,34 @@ private fun NoteEditorScreen(
                                     viewModel.toggleActivePin()
                                 }
                             )
+                            if (uiState.isMultiPagePdf) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            if (uiState.activePdfViewMode == PdfViewMode.HORIZONTAL) {
+                                                "Vertical PDF scroll"
+                                            } else {
+                                                "Horizontal PDF pages"
+                                            }
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            if (uiState.activePdfViewMode == PdfViewMode.HORIZONTAL) {
+                                                NoteIcons.ViewVertical
+                                            } else {
+                                                NoteIcons.ViewHorizontal
+                                            },
+                                            null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        viewModel.togglePdfViewMode()
+                                    }
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text("Clear all strokes") },
                                 leadingIcon = { Icon(NoteIcons.Eraser, null, modifier = Modifier.size(18.dp)) },
@@ -487,33 +518,72 @@ private fun NoteEditorScreen(
             }
 
             // 3. Main Content Canvas + Floating Pen Settings Popover anchored top-left!
-            Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(uiState.activePageColor.color)
+            ) {
                 when (uiState.editorMode) {
                     EditorMode.DRAW -> {
-                        DrawingSurface(
-                            strokes = uiState.strokes,
-                            currentBrush = currentBrush,
-                            onGetNextBrush = { viewModel.getCurrentBrush() },
-                            onStrokesFinished = { viewModel.onStrokesFinished(it) },
-                            isEraserMode = uiState.isEraserMode,
-                            isLassoMode = uiState.isLassoMode,
-                            isReadOnly = uiState.isReadOnly || uiState.isCanvasLocked,
-                            lassoPath = uiState.lassoPath,
-                            selectedStrokeIndices = uiState.selectedStrokeIndices,
-                            onEraseStart = { viewModel.startErase() },
-                            onErase = { x, y -> viewModel.eraseAt(x, y) },
-                            onEraseEnd = { viewModel.endErase() },
-                            onLassoStart = { viewModel.startLasso(it) },
-                            onLassoExtend = { viewModel.extendLasso(it) },
-                            onLassoFinish = { viewModel.finishLasso() },
-                            onCanvasTapWhenPopoverOpen = if (uiState.isPenPopoverVisible) {
-                                { viewModel.setPenPopoverVisible(false) }
-                            } else null,
-                            backgroundBitmap = uiState.activePageBitmap,
-                            pageTemplate = uiState.activePageTemplate,
-                            pageColor = uiState.activePageColor,
-                            modifier = Modifier.fillMaxSize()
-                        )
+                        val pdfFile = uiState.activeAttachmentFileName
+                        val showPdfBrowser = uiState.isMultiPagePdf &&
+                            pdfFile != null &&
+                            (uiState.isPdfScrollMode || uiState.isReadOnly)
+
+                        if (showPdfBrowser && pdfFile != null) {
+                            if (uiState.activePdfViewMode == PdfViewMode.VERTICAL) {
+                                VerticalPdfScrollViewer(
+                                    fileName = pdfFile,
+                                    pageCount = uiState.activeAttachmentPageCount,
+                                    initialPage = uiState.activePageIndex,
+                                    textureStore = viewModel.textureStore,
+                                    loadPageBitmap = { idx -> viewModel.renderPdfPageBitmap(idx) },
+                                    strokesForPage = { idx -> viewModel.strokesForPage(idx) },
+                                    onVisiblePageChanged = { idx -> viewModel.onPdfVisiblePageChanged(idx) },
+                                    onTapPageToDraw = { idx -> viewModel.openPdfPageForDrawing(idx) },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                HorizontalPdfPagerViewer(
+                                    fileName = pdfFile,
+                                    pageCount = uiState.activeAttachmentPageCount,
+                                    initialPage = uiState.activePageIndex,
+                                    textureStore = viewModel.textureStore,
+                                    loadPageBitmap = { idx -> viewModel.renderPdfPageBitmap(idx) },
+                                    strokesForPage = { idx -> viewModel.strokesForPage(idx) },
+                                    onVisiblePageChanged = { idx -> viewModel.onPdfVisiblePageChanged(idx) },
+                                    onTapPageToDraw = { idx -> viewModel.openPdfPageForDrawing(idx) },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        } else {
+                            DrawingSurface(
+                                pageKey = "${uiState.activeNoteId}_${uiState.activePageIndex}",
+                                strokes = uiState.strokes,
+                                currentBrush = currentBrush,
+                                textureStore = viewModel.textureStore,
+                                onGetNextBrush = { viewModel.getCurrentBrush() },
+                                onStrokesFinished = { viewModel.onStrokesFinished(it) },
+                                isEraserMode = uiState.isEraserMode,
+                                isLassoMode = uiState.isLassoMode,
+                                isReadOnly = uiState.isReadOnly || uiState.isCanvasLocked,
+                                lassoPath = uiState.lassoPath,
+                                selectedStrokeIndices = uiState.selectedStrokeIndices,
+                                onEraseStart = { viewModel.startErase() },
+                                onErase = { x, y -> viewModel.eraseAt(x, y) },
+                                onEraseEnd = { viewModel.endErase() },
+                                onLassoStart = { viewModel.startLasso(it) },
+                                onLassoExtend = { viewModel.extendLasso(it) },
+                                onLassoFinish = { viewModel.finishLasso() },
+                                onCanvasTapWhenPopoverOpen = if (uiState.isPenPopoverVisible) {
+                                    { viewModel.setPenPopoverVisible(false) }
+                                } else null,
+                                backgroundBitmap = uiState.activePageBitmap,
+                                pageTemplate = uiState.activePageTemplate,
+                                pageColor = uiState.activePageColor,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
                     }
 
                     EditorMode.TEXT -> {
@@ -651,11 +721,13 @@ private fun NoteEditorScreen(
                     }
                 }
 
-                // Floating PDF Page Switcher Pill (<  1 / 5  >)
+                // Floating PDF Navigation & Orientation Pill (Horizontal ◀/▶ or Vertical ▲/▼ + Scroll/Draw + Orientation toggle)
                 if (uiState.isMultiPagePdf && !uiState.hasSelection && uiState.editorMode == EditorMode.DRAW) {
+                    val isVertical = uiState.activePdfViewMode == PdfViewMode.VERTICAL
+                    val isBrowsing = uiState.isPdfScrollMode || uiState.isReadOnly
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = Color(0xF0FFFFFF),
+                        color = Color(0xF5FFFFFF),
                         shadowElevation = 6.dp,
                         border = BorderStroke(1.dp, Color(0x1F000000)),
                         modifier = Modifier
@@ -666,19 +738,21 @@ private fun NoteEditorScreen(
                         Row(
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            IconButton(
-                                onClick = { viewModel.goToPage(uiState.activePageIndex - 1) },
-                                enabled = uiState.activePageIndex > 0,
-                                modifier = Modifier.size(34.dp)
-                            ) {
-                                Icon(
-                                    imageVector = NoteIcons.Back,
-                                    contentDescription = "Previous page",
-                                    tint = if (uiState.activePageIndex > 0) Color(0xFF1F2937) else Color(0xFFD1D5DB),
-                                    modifier = Modifier.size(18.dp)
-                                )
+                            if (!isBrowsing) {
+                                IconButton(
+                                    onClick = { viewModel.goToPage(uiState.activePageIndex - 1) },
+                                    enabled = uiState.activePageIndex > 0,
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isVertical) NoteIcons.ArrowUp else NoteIcons.Back,
+                                        contentDescription = "Previous page",
+                                        tint = if (uiState.activePageIndex > 0) Color(0xFF1F2937) else Color(0xFFD1D5DB),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                             Text(
                                 text = "Page ${uiState.activePageIndex + 1} / ${uiState.activeAttachmentPageCount}",
@@ -687,15 +761,55 @@ private fun NoteEditorScreen(
                                 color = Color(0xFF1F2937),
                                 modifier = Modifier.padding(horizontal = 8.dp)
                             )
+                            if (!isBrowsing) {
+                                IconButton(
+                                    onClick = { viewModel.goToPage(uiState.activePageIndex + 1) },
+                                    enabled = uiState.activePageIndex < uiState.activeAttachmentPageCount - 1,
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isVertical) NoteIcons.ArrowDown else NoteIcons.Next,
+                                        contentDescription = "Next page",
+                                        tint = if (uiState.activePageIndex < uiState.activeAttachmentPageCount - 1) Color(0xFF1F2937) else Color(0xFFD1D5DB),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            VerticalDivider(
+                                modifier = Modifier
+                                    .height(20.dp)
+                                    .padding(horizontal = 2.dp),
+                                color = Color(0x22000000)
+                            )
+                            // Toggle between smooth scroll/swipe browsing & low-latency pen drawing
+                            if (!uiState.isReadOnly) {
+                                IconButton(
+                                    onClick = { viewModel.togglePdfScrollMode() },
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(if (uiState.isPdfScrollMode) Color(0xFFE0ECFF) else Color.Transparent)
+                                ) {
+                                    Icon(
+                                        imageVector = if (uiState.isPdfScrollMode) NoteIcons.Pen else NoteIcons.ScrollPages,
+                                        contentDescription = if (uiState.isPdfScrollMode) "Draw on page" else "Browse all pages",
+                                        tint = if (uiState.isPdfScrollMode) Color(0xFF1D4ED8) else Color(0xFF374151),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            // Toggle Vertical ↔ Horizontal PDF layout
                             IconButton(
-                                onClick = { viewModel.goToPage(uiState.activePageIndex + 1) },
-                                enabled = uiState.activePageIndex < uiState.activeAttachmentPageCount - 1,
-                                modifier = Modifier.size(34.dp)
+                                onClick = { viewModel.togglePdfViewMode() },
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isVertical) Color(0xFFE0ECFF) else Color.Transparent)
                             ) {
                                 Icon(
-                                    imageVector = NoteIcons.Next,
-                                    contentDescription = "Next page",
-                                    tint = if (uiState.activePageIndex < uiState.activeAttachmentPageCount - 1) Color(0xFF1F2937) else Color(0xFFD1D5DB),
+                                    imageVector = if (isVertical) NoteIcons.ViewVertical else NoteIcons.ViewHorizontal,
+                                    contentDescription = if (isVertical) "Switch to horizontal PDF view" else "Switch to vertical PDF view",
+                                    tint = if (isVertical) Color(0xFF1D4ED8) else Color(0xFF374151),
                                     modifier = Modifier.size(18.dp)
                                 )
                             }

@@ -9,6 +9,7 @@ import androidx.ink.storage.decode
 import androidx.ink.storage.encode
 import androidx.ink.strokes.Stroke
 import androidx.ink.strokes.StrokeInputBatch
+import com.mynotes.app.ui.NoteBrushes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -22,7 +23,8 @@ import java.util.UUID
 
 /**
  * Atomic local file repository supporting per-page Jetpack Ink strokes, PDF/Image
- * attachment metadata, checklists, and page styles. Backwards-compatible with older notes.
+ * attachment metadata, PDF scroll orientation, checklists, and page styles.
+ * Backwards-compatible with older notes and stock brushes.
  */
 class NotesRepository(context: Context, private val importer: DocumentImporter? = null) {
 
@@ -31,16 +33,6 @@ class NotesRepository(context: Context, private val importer: DocumentImporter? 
     }
 
     private val saveMutex = Mutex()
-
-    private val stockBrushToKey: Map<BrushFamily, String> = mapOf(
-        StockBrushes.pressurePen() to KEY_PRESSURE_PEN,
-        StockBrushes.marker() to KEY_MARKER,
-        StockBrushes.highlighter() to KEY_HIGHLIGHTER,
-        StockBrushes.dashedLine() to KEY_DASHED_LINE
-    )
-
-    private val keyToStockBrush: Map<String, BrushFamily> = stockBrushToKey.entries
-        .associate { (family, key) -> key to family }
 
     suspend fun listNotes(): List<NoteSummary> = withContext(Dispatchers.IO) {
         val files = notesDir.listFiles { f -> f.isFile && f.extension == "json" } ?: return@withContext emptyList()
@@ -105,6 +97,7 @@ class NotesRepository(context: Context, private val importer: DocumentImporter? 
                 attachmentType = parseAttachmentType(json.optString("attachmentType", AttachmentType.NONE.name)),
                 attachmentFileName = attFileName,
                 attachmentPageCount = json.optInt("attachmentPageCount", 0),
+                pdfViewMode = parsePdfViewMode(json.optString("pdfViewMode", PdfViewMode.HORIZONTAL.name)),
                 isPinned = json.optBoolean("isPinned", false),
                 createdAt = json.optLong("createdAt", file.lastModified()),
                 updatedAt = json.optLong("updatedAt", file.lastModified()),
@@ -147,6 +140,7 @@ class NotesRepository(context: Context, private val importer: DocumentImporter? 
                 put("attachmentType", document.attachmentType.name)
                 put("attachmentFileName", document.attachmentFileName ?: "")
                 put("attachmentPageCount", document.attachmentPageCount)
+                put("pdfViewMode", document.pdfViewMode.name)
                 put("isPinned", document.isPinned)
                 put("createdAt", document.createdAt)
                 put("updatedAt", document.updatedAt)
@@ -231,6 +225,9 @@ class NotesRepository(context: Context, private val importer: DocumentImporter? 
     private fun parseAttachmentType(raw: String): AttachmentType =
         AttachmentType.entries.firstOrNull { it.name == raw } ?: AttachmentType.NONE
 
+    private fun parsePdfViewMode(raw: String): PdfViewMode =
+        PdfViewMode.entries.firstOrNull { it.name == raw } ?: PdfViewMode.HORIZONTAL
+
     private fun noteFile(id: String): File {
         val safeId = id.replace(Regex("[^a-zA-Z0-9_-]"), "_")
         return File(notesDir, "$safeId.json")
@@ -241,7 +238,7 @@ class NotesRepository(context: Context, private val importer: DocumentImporter? 
             stroke.inputs.encode(out)
             out.toByteArray()
         }
-        val familyKey = stockBrushToKey[stroke.brush.family] ?: KEY_PRESSURE_PEN
+        val familyKey = NoteBrushes.familyToKey[stroke.brush.family] ?: NoteBrushes.KEY_FOUNTAIN
         JSONObject().apply {
             put("inputs", Base64.encodeToString(bytes, Base64.NO_WRAP))
             put("family", familyKey)
@@ -258,7 +255,7 @@ class NotesRepository(context: Context, private val importer: DocumentImporter? 
             StrokeInputBatch.decode(input)
         }
         val familyKey = obj.optString("family", KEY_PRESSURE_PEN)
-        val family = keyToStockBrush[familyKey] ?: StockBrushes.pressurePen()
+        val family = NoteBrushes.keyToFamily[familyKey] ?: StockBrushes.pressurePen()
         val colorLong = obj.getLong("colorLong")
         val size = obj.getDouble("size").toFloat().coerceAtLeast(1f)
         val epsilon = obj.getDouble("epsilon").toFloat().coerceIn(0.01f, size)
@@ -273,8 +270,5 @@ class NotesRepository(context: Context, private val importer: DocumentImporter? 
 
     companion object {
         private const val KEY_PRESSURE_PEN = "pressure_pen"
-        private const val KEY_MARKER = "marker"
-        private const val KEY_HIGHLIGHTER = "highlighter"
-        private const val KEY_DASHED_LINE = "dashed_line"
     }
 }

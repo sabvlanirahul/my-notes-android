@@ -16,6 +16,11 @@ enum class AttachmentType {
     IMAGE
 }
 
+enum class PdfViewMode(val label: String) {
+    HORIZONTAL("Horizontal"),
+    VERTICAL("Vertical")
+}
+
 enum class PageTemplate(val label: String) {
     PLAIN("Plain"),
     LINED("Lined"),
@@ -83,6 +88,7 @@ data class NoteDocument(
     val attachmentType: AttachmentType = AttachmentType.NONE,
     val attachmentFileName: String? = null,
     val attachmentPageCount: Int = 0,
+    val pdfViewMode: PdfViewMode = PdfViewMode.HORIZONTAL,
     val isPinned: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
