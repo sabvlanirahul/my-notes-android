@@ -526,6 +526,18 @@ private fun IllustratedPenItem(
                             style = Stroke(width = 2.1.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                         )
                     }
+                    PenStyle.PASTEL, PenStyle.PENCIL -> {
+                        drawPath(
+                            path = loop,
+                            color = accentColor.copy(alpha = 0.28f),
+                            style = Stroke(width = 5.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        )
+                        drawPath(
+                            path = loop,
+                            color = accentColor.copy(alpha = 0.92f),
+                            style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        )
+                    }
                     else -> drawPath(
                         path = loop,
                         color = accentColor,
@@ -671,6 +683,31 @@ private fun IllustratedPenItem(
                         close()
                     }
                     drawPath(lead, color = accentColor)
+                }
+
+                PenStyle.PASTEL -> {
+                    // Velvety soft pastel chalk stick with feathered translucent glow
+                    drawCircle(color = accentColor.copy(alpha = 0.22f), radius = 15f, center = Offset(cx, h * 0.34f))
+                    drawRoundRect(
+                        color = accentColor.copy(alpha = 0.88f),
+                        topLeft = Offset(cx - 11f, h * 0.44f),
+                        size = Size(22f, h * 0.56f),
+                        cornerRadius = CornerRadius(4f, 4f)
+                    )
+                    drawRect(Color.White.copy(alpha = 0.72f), topLeft = Offset(cx - 11f, h * 0.62f), size = Size(22f, h * 0.16f))
+                    val tip = Path().apply {
+                        moveTo(cx - 8f, h * 0.30f)
+                        cubicTo(cx - 3f, h * 0.24f, cx + 3f, h * 0.24f, cx + 8f, h * 0.30f)
+                        lineTo(cx + 11f, h * 0.45f)
+                        lineTo(cx - 11f, h * 0.45f)
+                        close()
+                    }
+                    drawPath(
+                        tip,
+                        brush = Brush.verticalGradient(
+                            colors = listOf(accentColor.copy(alpha = 0.48f), accentColor.copy(alpha = 0.92f))
+                        )
+                    )
                 }
 
                 PenStyle.SKETCH_PENCIL -> {

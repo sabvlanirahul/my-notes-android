@@ -48,7 +48,8 @@ class DocumentImporter(context: Context) {
     }
 
     private val pdfMutex = Mutex()
-    private val pageCache = object : LruCache<String, Bitmap>(6) {}
+    private val pageCache = object : LruCache<String, Bitmap>(12) {}
+    private val aspectRatioCache = mutableMapOf<String, List<Float>>()
 
     fun resolveFile(storedFileName: String?): File? {
         if (storedFileName.isNullOrBlank()) return null
@@ -56,10 +57,22 @@ class DocumentImporter(context: Context) {
         return if (f.exists()) f else null
     }
 
+    fun duplicateFile(storedFileName: String?, newNoteId: String): String? {
+        val src = resolveFile(storedFileName) ?: return null
+        val ext = src.extension.ifBlank { "pdf" }
+        val newName = "${sanitize(newNoteId)}_${System.currentTimeMillis() % 10000}.$ext"
+        val dst = File(importsDir, newName)
+        return runCatching {
+            src.copyTo(dst, overwrite = true)
+            newName
+        }.getOrNull()
+    }
+
     fun deleteFile(storedFileName: String?) {
         if (storedFileName.isNullOrBlank()) return
         val f = File(importsDir, storedFileName)
         if (f.exists()) f.delete()
+        aspectRatioCache.remove(storedFileName)
         // Clear any cached bitmaps belonging to this file
         val prefix = "$storedFileName#"
         pageCache.snapshot().keys.filter { it.startsWith(prefix) }.forEach { pageCache.remove(it) }
@@ -136,8 +149,31 @@ class DocumentImporter(context: Context) {
     }
 
     private fun clearCacheFor(storedFileName: String) {
+        aspectRatioCache.remove(storedFileName)
         val prefix = "$storedFileName#"
         pageCache.snapshot().keys.filter { it.startsWith(prefix) }.forEach { pageCache.remove(it) }
+    }
+
+    suspend fun getPdfPageAspectRatios(storedFileName: String): List<Float> = withContext(Dispatchers.IO) {
+        aspectRatioCache[storedFileName]?.let { return@withContext it }
+        val file = resolveFile(storedFileName) ?: return@withContext emptyList()
+        pdfMutex.withLock {
+            aspectRatioCache[storedFileName]?.let { return@withLock it }
+            val ratios = runCatching {
+                ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                    PdfRenderer(pfd).use { renderer ->
+                        List(renderer.pageCount) { idx ->
+                            renderer.openPage(idx).use { page ->
+                                (page.width.toFloat() / page.height.coerceAtLeast(1).toFloat())
+                                    .coerceIn(0.38f, 2.6f)
+                            }
+                        }
+                    }
+                }
+            }.getOrDefault(emptyList())
+            if (ratios.isNotEmpty()) aspectRatioCache[storedFileName] = ratios
+            ratios
+        }
     }
 
     private fun importText(uri: Uri, displayName: String): ImportedDocumentResult {

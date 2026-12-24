@@ -38,6 +38,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -50,6 +51,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -57,6 +59,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -68,12 +71,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.mynotes.app.data.ChecklistItem
 import com.mynotes.app.data.EditorMode
 import com.mynotes.app.data.PageColor
@@ -225,6 +233,12 @@ private fun NoteEditorScreen(
     var showStyleSheet by remember { mutableStateOf(false) }
     var showAddMenu by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
+    val localView = LocalView.current
+
+    DisposableEffect(uiState.keepScreenOn) {
+        localView.keepScreenOn = uiState.keepScreenOn
+        onDispose { localView.keepScreenOn = false }
+    }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -415,7 +429,83 @@ private fun NoteEditorScreen(
                                     viewModel.toggleActivePin()
                                 }
                             )
+                            DropdownMenuItem(
+                                text = { Text("Duplicate note") },
+                                leadingIcon = { Icon(NoteIcons.Copy, null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    viewModel.duplicateActiveNote()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Export & share PDF") },
+                                leadingIcon = { Icon(NoteIcons.Share, null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    viewModel.exportNotePdf()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Share page as PNG") },
+                                leadingIcon = { Icon(NoteIcons.ImageIcon, null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    viewModel.exportCurrentPagePng()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Note info & stats") },
+                                leadingIcon = { Icon(NoteIcons.Info, null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    viewModel.setShowNoteInfoDialog(true)
+                                }
+                            )
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text("Two-finger scroll & zoom") },
+                                leadingIcon = {
+                                    if (uiState.twoFingerScrollEnabled) {
+                                        Icon(NoteIcons.Check, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                    } else {
+                                        Spacer(modifier = Modifier.size(18.dp))
+                                    }
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    viewModel.toggleTwoFingerScroll()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Stylus-only (palm reject)") },
+                                leadingIcon = {
+                                    if (uiState.stylusOnlyMode) {
+                                        Icon(NoteIcons.Check, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                    } else {
+                                        Spacer(modifier = Modifier.size(18.dp))
+                                    }
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    viewModel.toggleStylusOnlyMode()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Keep screen on") },
+                                leadingIcon = {
+                                    if (uiState.keepScreenOn) {
+                                        Icon(NoteIcons.Check, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                    } else {
+                                        Spacer(modifier = Modifier.size(18.dp))
+                                    }
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    viewModel.toggleKeepScreenOn()
+                                }
+                            )
                             if (uiState.isMultiPagePdf) {
+                                HorizontalDivider()
                                 DropdownMenuItem(
                                     text = {
                                         Text(
@@ -442,7 +532,30 @@ private fun NoteEditorScreen(
                                         viewModel.togglePdfViewMode()
                                     }
                                 )
+                                DropdownMenuItem(
+                                    text = { Text("Smooth PDF scrolling") },
+                                    leadingIcon = {
+                                        if (uiState.isSmoothPdfScroll) {
+                                            Icon(NoteIcons.Check, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                        } else {
+                                            Spacer(modifier = Modifier.size(18.dp))
+                                        }
+                                    },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        viewModel.toggleSmoothPdfScroll()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Jump to page…") },
+                                    leadingIcon = { Icon(NoteIcons.ScrollPages, null, modifier = Modifier.size(18.dp)) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        viewModel.setShowJumpToPageDialog(true)
+                                    }
+                                )
                             }
+                            HorizontalDivider()
                             DropdownMenuItem(
                                 text = { Text("Clear all strokes") },
                                 leadingIcon = { Icon(NoteIcons.Eraser, null, modifier = Modifier.size(18.dp)) },
@@ -452,7 +565,6 @@ private fun NoteEditorScreen(
                                     viewModel.clearAllStrokes()
                                 }
                             )
-                            HorizontalDivider()
                             DropdownMenuItem(
                                 text = { Text("Delete note", color = MaterialTheme.colorScheme.error) },
                                 leadingIcon = {
@@ -721,7 +833,46 @@ private fun NoteEditorScreen(
                     }
                 }
 
-                // Floating PDF Navigation & Orientation Pill (Horizontal ◀/▶ or Vertical ▲/▼ + Scroll/Draw + Orientation toggle)
+                // Floating Zoom Control Pill (appears top-end when zoomed or tapping zoom button)
+                if (uiState.editorMode == EditorMode.DRAW && uiState.isZoomed) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color(0xF0111827),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = if (uiState.isFullscreen) 56.dp else 10.dp, end = 12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(
+                                onClick = { viewModel.zoomOut() },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(NoteIcons.ZoomOut, "Zoom out", tint = Color.White, modifier = Modifier.size(16.dp))
+                            }
+                            Text(
+                                text = "${uiState.zoomPercent}%",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clickable { viewModel.resetZoom() }
+                                    .padding(horizontal = 6.dp)
+                            )
+                            IconButton(
+                                onClick = { viewModel.zoomIn() },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(NoteIcons.ZoomIn, "Zoom in", tint = Color.White, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+
+                // Floating PDF Navigation, Zoom & Orientation Pill
                 if (uiState.isMultiPagePdf && !uiState.hasSelection && uiState.editorMode == EditorMode.DRAW) {
                     val isVertical = uiState.activePdfViewMode == PdfViewMode.VERTICAL
                     val isBrowsing = uiState.isPdfScrollMode || uiState.isReadOnly
@@ -755,11 +906,14 @@ private fun NoteEditorScreen(
                                 }
                             }
                             Text(
-                                text = "Page ${uiState.activePageIndex + 1} / ${uiState.activeAttachmentPageCount}",
+                                text = "${uiState.activePageIndex + 1} / ${uiState.activeAttachmentPageCount}",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color(0xFF1F2937),
-                                modifier = Modifier.padding(horizontal = 8.dp)
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable { viewModel.setShowJumpToPageDialog(true) }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp)
                             )
                             if (!isBrowsing) {
                                 IconButton(
@@ -781,6 +935,23 @@ private fun NoteEditorScreen(
                                     .padding(horizontal = 2.dp),
                                 color = Color(0x22000000)
                             )
+                            // Zoom button (cycles zoom in / reset)
+                            IconButton(
+                                onClick = {
+                                    if (uiState.isZoomed) viewModel.resetZoom() else viewModel.zoomIn()
+                                },
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(if (uiState.isZoomed) Color(0xFFE0ECFF) else Color.Transparent)
+                            ) {
+                                Icon(
+                                    imageVector = if (uiState.isZoomed) NoteIcons.ZoomOut else NoteIcons.ZoomIn,
+                                    contentDescription = if (uiState.isZoomed) "Reset zoom" else "Zoom in",
+                                    tint = if (uiState.isZoomed) Color(0xFF1D4ED8) else Color(0xFF374151),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                             // Toggle between smooth scroll/swipe browsing & low-latency pen drawing
                             if (!uiState.isReadOnly) {
                                 IconButton(
@@ -816,8 +987,133 @@ private fun NoteEditorScreen(
                         }
                     }
                 }
+
+                // Compact Zoom FAB chip on non-PDF draw notes when unzoomed (optional quick access)
+                if (!uiState.isMultiPagePdf && !uiState.isZoomed && !uiState.hasSelection && uiState.editorMode == EditorMode.DRAW && !uiState.isPenPopoverVisible) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color(0xDDFFFFFF),
+                        shadowElevation = 3.dp,
+                        border = BorderStroke(1.dp, Color(0x16000000)),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .navigationBarsPadding()
+                            .padding(end = 14.dp, bottom = 14.dp)
+                            .clickable { viewModel.zoomIn() }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(NoteIcons.ZoomIn, "Zoom in", tint = Color(0xFF374151), modifier = Modifier.size(15.dp))
+                            Text("100%", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Color(0xFF374151))
+                        }
+                    }
+                }
+
+                if (uiState.isExporting) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(0x55000000)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            shadowElevation = 8.dp
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 22.dp, vertical = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.4.dp)
+                                Text("Preparing export…", style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                }
             }
         }
+    }
+
+    if (uiState.showJumpToPageDialog && uiState.isMultiPagePdf) {
+        var pageInput by remember { mutableStateOf((uiState.activePageIndex + 1).toString()) }
+        AlertDialog(
+            onDismissRequest = { viewModel.setShowJumpToPageDialog(false) },
+            title = { Text("Jump to page") },
+            text = {
+                OutlinedTextField(
+                    value = pageInput,
+                    onValueChange = { s -> pageInput = s.filter { it.isDigit() }.take(4) },
+                    label = { Text("Page (1–${uiState.activeAttachmentPageCount})") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val target = pageInput.toIntOrNull() ?: (uiState.activePageIndex + 1)
+                        viewModel.jumpToPage(target)
+                    }
+                ) {
+                    Text("Go")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.setShowJumpToPageDialog(false) }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (uiState.showNoteInfoDialog) {
+        val wordCount = remember(uiState.activeBodyText) {
+            uiState.activeBodyText.trim().split(Regex("\\s+")).count { it.isNotBlank() }
+        }
+        val dateStr = remember(uiState.activeUpdatedAt) {
+            SimpleDateFormat("MMM d, yyyy · h:mm a", Locale.getDefault()).format(Date(uiState.activeUpdatedAt.takeIf { it > 0 } ?: System.currentTimeMillis()))
+        }
+        AlertDialog(
+            onDismissRequest = { viewModel.setShowNoteInfoDialog(false) },
+            title = { Text("Note details") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Words: $wordCount  ·  Characters: ${uiState.activeBodyText.length}")
+                    Text("Strokes on this page: ${uiState.strokes.size}")
+                    if (uiState.activeAttachmentPageCount > 0) {
+                        Text("Attachment pages: ${uiState.activeAttachmentPageCount} (${uiState.activePdfViewMode.label})")
+                    }
+                    if (uiState.activeChecklist.isNotEmpty()) {
+                        val done = uiState.activeChecklist.count { it.isDone }
+                        Text("Checklist: $done / ${uiState.activeChecklist.size} completed")
+                    }
+                    Text("Updated: $dateStr", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { viewModel.setShowNoteInfoDialog(false) }) {
+                    Text("Close")
+                }
+            }
+        )
+    }
+
+    uiState.exportMessage?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissExportMessage() },
+            title = { Text("My Notes") },
+            text = { Text(msg) },
+            confirmButton = {
+                TextButton(onClick = { viewModel.dismissExportMessage() }) {
+                    Text("OK")
+                }
+            }
+        )
     }
 
     if (uiState.showCustomColorPicker) {

@@ -21,6 +21,7 @@ import com.mynotes.app.data.DocumentImporter
 import com.mynotes.app.data.EditorMode
 import com.mynotes.app.data.ImportedDocumentResult
 import com.mynotes.app.data.NoteDocument
+import com.mynotes.app.data.NoteExporter
 import com.mynotes.app.data.NoteSummary
 import com.mynotes.app.data.NotesRepository
 import com.mynotes.app.data.PageColor
@@ -149,17 +150,31 @@ data class NotesUiState(
     val activeAttachmentType: AttachmentType = AttachmentType.NONE,
     val activeAttachmentFileName: String? = null,
     val activeAttachmentPageCount: Int = 0,
+    val activePdfAspectRatios: List<Float> = emptyList(),
     val activePdfViewMode: PdfViewMode = PdfViewMode.HORIZONTAL,
     val isPdfScrollMode: Boolean = false,
+    val isSmoothPdfScroll: Boolean = true,
     val activePageIndex: Int = 0,
     val activePageBitmap: Bitmap? = null,
+    val jumpToPageRequest: Pair<Int, Long>? = null,
     val isImporting: Boolean = false,
     val importError: String? = null,
+
+    // Zoom, Pan, Two-Finger Scroll, Stylus-Only, Keep-Screen-On, Export state
+    val canvasZoom: Float = 1f,
+    val canvasPan: Offset = Offset.Zero,
+    val twoFingerScrollEnabled: Boolean = true,
+    val stylusOnlyMode: Boolean = false,
+    val keepScreenOn: Boolean = false,
+    val isExporting: Boolean = false,
+    val exportMessage: String? = null,
+    val showJumpToPageDialog: Boolean = false,
+    val showNoteInfoDialog: Boolean = false,
 
     // Samsung Notes–style top toolbar & floating pen popover state
     val activeTool: DrawingTool = DrawingTool.PEN,
     val activePenStyle: PenStyle = PenStyle.PENCIL,
-    val selectedColor: Color = Color(0xFFEF4444),
+    val selectedColor: Color = Color(0xFF9333EA),
     val highlighterColor: Color = Color(0xFFFACC15),
     val penThickness: Int = PenStyle.PENCIL.defaultThickness,
     val penOpacity: Int = PenStyle.PENCIL.defaultOpacity,
@@ -183,6 +198,8 @@ data class NotesUiState(
     val canUndo: Boolean = false,
     val canRedo: Boolean = false
 ) {
+    val isZoomed: Boolean get() = canvasZoom > 1.02f
+    val zoomPercent: Int get() = (canvasZoom * 100f).toInt()
     val isEraserMode: Boolean get() = activeTool == DrawingTool.ERASER
     val isLassoMode: Boolean get() = activeTool == DrawingTool.LASSO
     val isInEditor: Boolean get() = activeNoteId != null
@@ -234,6 +251,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     private val importer = DocumentImporter(application)
     private val repository = NotesRepository(application, importer)
     val textureStore = CustomBrushTextureStore()
+    private val exporter = NoteExporter(application, importer, textureStore)
 
     private val _uiState = MutableStateFlow(NotesUiState())
     val uiState: StateFlow<NotesUiState> = _uiState.asStateFlow()
@@ -279,6 +297,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
 
             when (val result = importer.importFromUri(targetNoteId, uri)) {
                 is ImportedDocumentResult.Pdf -> {
+                    val ratios = importer.getPdfPageAspectRatios(result.storedFileName)
                     if (existingId != null) {
                         val oldFile = _uiState.value.activeAttachmentFileName
                         if (oldFile != null && oldFile != result.storedFileName) importer.deleteFile(oldFile)
@@ -288,7 +307,10 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                                 activeAttachmentType = AttachmentType.PDF,
                                 activeAttachmentFileName = result.storedFileName,
                                 activeAttachmentPageCount = result.pageCount,
+                                activePdfAspectRatios = ratios,
                                 activePageIndex = 0,
+                                canvasZoom = 1f,
+                                canvasPan = Offset.Zero,
                                 activePageColor = PageColor.WHITE,
                                 activePageTemplate = PageTemplate.PLAIN,
                                 editorMode = EditorMode.DRAW,
@@ -313,8 +335,11 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                                 activeAttachmentType = AttachmentType.PDF,
                                 activeAttachmentFileName = result.storedFileName,
                                 activeAttachmentPageCount = result.pageCount,
+                                activePdfAspectRatios = ratios,
                                 activePageIndex = 0,
                                 activePageBitmap = null,
+                                canvasZoom = 1f,
+                                canvasPan = Offset.Zero,
                                 activeIsPinned = false,
                                 activeCreatedAt = now,
                                 activeUpdatedAt = now,
@@ -503,6 +528,78 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         setPdfViewMode(next)
     }
 
+    fun setCanvasTransform(zoom: Float, pan: Offset) {
+        _uiState.update {
+            it.copy(
+                canvasZoom = zoom.coerceIn(1f, 5f),
+                canvasPan = if (zoom <= 1.01f) Offset.Zero else pan
+            )
+        }
+    }
+
+    fun zoomIn() {
+        val next = (_uiState.value.canvasZoom + 0.5f).coerceAtMost(5f)
+        setCanvasTransform(next, _uiState.value.canvasPan)
+    }
+
+    fun zoomOut() {
+        val next = (_uiState.value.canvasZoom - 0.5f).coerceAtLeast(1f)
+        setCanvasTransform(next, if (next <= 1.01f) Offset.Zero else _uiState.value.canvasPan)
+    }
+
+    fun resetZoom() {
+        _uiState.update { it.copy(canvasZoom = 1f, canvasPan = Offset.Zero) }
+    }
+
+    fun toggleTwoFingerScroll() {
+        _uiState.update { it.copy(twoFingerScrollEnabled = !it.twoFingerScrollEnabled) }
+    }
+
+    fun toggleStylusOnlyMode() {
+        _uiState.update { it.copy(stylusOnlyMode = !it.stylusOnlyMode) }
+    }
+
+    fun toggleSmoothPdfScroll() {
+        _uiState.update { it.copy(isSmoothPdfScroll = !it.isSmoothPdfScroll) }
+    }
+
+    fun toggleKeepScreenOn() {
+        _uiState.update { it.copy(keepScreenOn = !it.keepScreenOn) }
+    }
+
+    fun setShowJumpToPageDialog(show: Boolean) {
+        _uiState.update { it.copy(showJumpToPageDialog = show) }
+    }
+
+    fun setShowNoteInfoDialog(show: Boolean) {
+        _uiState.update { it.copy(showNoteInfoDialog = show) }
+    }
+
+    fun dismissExportMessage() {
+        _uiState.update { it.copy(exportMessage = null) }
+    }
+
+    fun jumpToPage(oneBasedPage: Int) {
+        val state = _uiState.value
+        if (!state.isMultiPagePdf) return
+        val target = (oneBasedPage - 1).coerceIn(0, state.activeAttachmentPageCount - 1)
+        _uiState.update {
+            it.copy(
+                showJumpToPageDialog = false,
+                jumpToPageRequest = target to System.currentTimeMillis()
+            )
+        }
+        if (!state.isPdfScrollMode && !state.isReadOnly) {
+            goToPage(target)
+        }
+    }
+
+    fun swipePdfPageBy(delta: Int) {
+        val state = _uiState.value
+        if (!state.isMultiPagePdf) return
+        goToPage(state.activePageIndex + delta)
+    }
+
     fun togglePdfScrollMode() {
         val state = _uiState.value
         if (!state.isMultiPagePdf) return
@@ -516,6 +613,8 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 isPdfScrollMode = nextScroll,
+                canvasZoom = 1f,
+                canvasPan = Offset.Zero,
                 isPenPopoverVisible = false,
                 selectedStrokeIndices = emptySet(),
                 lassoPath = emptyList()
@@ -542,6 +641,8 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                 strokes = targetStrokes,
                 isPdfScrollMode = false,
                 isReadOnly = false,
+                canvasZoom = 1f,
+                canvasPan = Offset.Zero,
                 selectedStrokeIndices = emptySet(),
                 lassoPath = emptyList(),
                 isPenPopoverVisible = false
@@ -549,6 +650,58 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         }
         syncUndoRedoFlags()
         loadActivePageBitmap(state.activeAttachmentFileName, state.activeAttachmentType, clamped)
+    }
+
+    fun duplicateActiveNote() {
+        val doc = currentDocumentSnapshot() ?: return
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val newId = UUID.randomUUID().toString()
+            val copiedFile = if (doc.attachmentFileName != null) {
+                importer.duplicateFile(doc.attachmentFileName, newId)
+            } else null
+            val copyTitle = if (doc.title.isBlank()) "Copy of note" else "${doc.title} (Copy)"
+            val copyDoc = doc.copy(
+                id = newId,
+                title = copyTitle,
+                attachmentFileName = copiedFile,
+                isPinned = false,
+                createdAt = now,
+                updatedAt = now
+            )
+            repository.saveNote(copyDoc)
+            val list = repository.listNotes()
+            _uiState.update { it.copy(notes = list, exportMessage = "Duplicated as \"$copyTitle\"") }
+        }
+    }
+
+    fun exportCurrentPagePng(viewportWidthPx: Int = 1080, viewportHeightPx: Int = 1920) {
+        val doc = currentDocumentSnapshot() ?: return
+        val pageIdx = _uiState.value.activePageIndex
+        viewModelScope.launch {
+            _uiState.update { it.copy(isExporting = true, exportMessage = null) }
+            runCatching {
+                val file = exporter.exportCurrentPageAsPng(doc, pageIdx, viewportWidthPx, viewportHeightPx)
+                exporter.shareFile(file, "image/png", "Share note page as PNG")
+            }.onFailure { err ->
+                _uiState.update { it.copy(exportMessage = "Export failed: ${err.message}") }
+            }
+            _uiState.update { it.copy(isExporting = false) }
+        }
+    }
+
+    fun exportNotePdf(viewportWidthPx: Int = 1080, viewportHeightPx: Int = 1600) {
+        val doc = currentDocumentSnapshot() ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isExporting = true, exportMessage = null) }
+            runCatching {
+                val file = exporter.exportNoteAsPdf(doc, viewportWidthPx, viewportHeightPx)
+                exporter.shareFile(file, "application/pdf", "Share note as PDF")
+            }.onFailure { err ->
+                _uiState.update { it.copy(exportMessage = "PDF export failed: ${err.message}") }
+            }
+            _uiState.update { it.copy(isExporting = false) }
+        }
     }
 
     fun strokesForPage(pageIndex: Int): List<Stroke> {
@@ -607,10 +760,13 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                 activeAttachmentType = AttachmentType.NONE,
                 activeAttachmentFileName = null,
                 activeAttachmentPageCount = 0,
+                activePdfAspectRatios = emptyList(),
                 activePdfViewMode = PdfViewMode.HORIZONTAL,
                 isPdfScrollMode = false,
                 activePageIndex = 0,
                 activePageBitmap = null,
+                canvasZoom = 1f,
+                canvasPan = Offset.Zero,
                 activeIsPinned = false,
                 activeCreatedAt = now,
                 activeUpdatedAt = now,
@@ -648,6 +804,11 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                 doc.bodyText.isNotBlank() -> EditorMode.TEXT
                 else -> EditorMode.DRAW
             }
+            val ratios = if (doc.attachmentType == AttachmentType.PDF && doc.attachmentFileName != null) {
+                importer.getPdfPageAspectRatios(doc.attachmentFileName)
+            } else {
+                emptyList()
+            }
             _uiState.update {
                 it.copy(
                     activeNoteId = doc.id,
@@ -659,10 +820,13 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                     activeAttachmentType = doc.attachmentType,
                     activeAttachmentFileName = doc.attachmentFileName,
                     activeAttachmentPageCount = doc.attachmentPageCount,
+                    activePdfAspectRatios = ratios,
                     activePdfViewMode = doc.pdfViewMode,
                     isPdfScrollMode = false,
                     activePageIndex = 0,
                     activePageBitmap = null,
+                    canvasZoom = 1f,
+                    canvasPan = Offset.Zero,
                     activeIsPinned = doc.isPinned,
                     activeCreatedAt = doc.createdAt,
                     activeUpdatedAt = doc.updatedAt,
